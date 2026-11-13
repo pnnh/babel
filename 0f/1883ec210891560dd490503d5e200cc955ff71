@@ -1,0 +1,32 @@
+babel/CMakeLists.txt
+  h_6465a203f88bd5 107-118
+docs/macos-imkit-registration-and-troubleshooting.md
+  h_6465a203f88bd5 1-261
+macos/BabelInputMethod/BabelServer.swift
+  h_6465a203f88bd5 4,10-11
+macos/BabelInputMethod/Info.plist
+  h_6465a203f88bd5 8,10,19-24,29-30,34-36,40,50-51,56,59,68-77,82
+macos/BabelInputMethod/Resources/InfoPlist.strings
+  h_6465a203f88bd5 1-4
+macos/BabelInputMethod/Resources/en.lproj/InfoPlist.strings
+  h_6465a203f88bd5 3
+macos/BabelInputMethod/Resources/zh-Hans.lproj/InfoPlist.strings
+  h_6465a203f88bd5 3
+macos/BabelInputMethod/main.swift
+  h_6465a203f88bd5 2,6-7,13-20
+macos/build_and_install_imk.sh
+  h_6465a203f88bd5 7,14-16,18-43,47,50,53-62,68-70,76-91,96-97,99-107,109-115,117-123,125-133,135
+macos/tis_register.swift
+  h_6465a203f88bd5 1-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f1883ec210891560dd490503d5e200cc955ff71",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
