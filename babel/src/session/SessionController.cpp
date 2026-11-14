@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 
 #include "babel/src/fastpath/DictionaryPaths.h"
 #include "babel/src/fastpath/DictionarySchema.h"
@@ -631,8 +632,9 @@ void SessionController::resetSessionData() {
   // 清空学习提示字段，避免跨会话残留上一次会话的英文建议内容。
   m_learningTipText = QString();
   m_learningTipVisible = false;
-  resetImeSession();
+  clearImeBuffersOnly();
   emit rawInputSlotTextChanged();
+  emit currentCandidatesChanged();
   emit outputPreviewTextChanged();
   emit outputPreviewStateChanged();
   emit manualPasteHintVisibleChanged();
@@ -653,25 +655,25 @@ void SessionController::onHotkeyToggled() {
   }
 }
 
-void SessionController::submitKeystrokes(const QString &text) {
-  if (m_state == FloatingSessionState::Hidden) {
-    return;
-  }
+void SessionController::submitKeystrokes(const QString &text, int cursorPosition) {
+  // 010: 解除 FloatingSessionState::Hidden 提前 return，使主窗口测试台、独立浮窗与 IMKit 共用同一快慢流处理管线
   m_rawDraft.content = text;
   m_rawDraft.lastKeystrokeAt = std::chrono::system_clock::now();
 
-  // 002-lattice-dict-model-switch（T020）：快流产出改为完整 PinyinLattice（而非
-  // 单一候选字符串），rawInputSlotText 继续展示 lattice.toDisplayText()（对外
-  // 行为与 001 等价，FR-008），新增 lattice 字段承载多候选信息供慢流消歧使用。
+  const int effectiveCursor =
+      (cursorPosition < 0) ? static_cast<int>(text.size())
+                           : std::clamp(cursorPosition, 0, static_cast<int>(text.size()));
+
   const babel::fastpath::PinyinLattice lattice =
-      m_fastCorrector ? m_fastCorrector->buildLattice(text) : babel::fastpath::PinyinLattice{};
+      m_fastCorrector ? m_fastCorrector->buildLattice(text, effectiveCursor)
+                      : babel::fastpath::PinyinLattice{};
   m_normalizedCandidate.content = m_fastCorrector ? lattice.toDisplayText() : text;
   m_normalizedCandidate.lattice = lattice;
   m_normalizedCandidate.updatedAt = std::chrono::system_clock::now();
   emit rawInputSlotTextChanged();
+  emit currentCandidatesChanged();
 
-  // T022（research.md §6，FR-008）：对每个存在真实歧义的格位输出开发诊断日志，
-  // 仅供排查/效果分析使用，不面向终端用户、不写入任何 QML 可见属性。
+  // T022（research.md §6，FR-008）：对每个存在真实歧义的格位输出开发诊断日志
   if (m_fastCorrector) {
     for (const auto &cell : lattice.cells) {
       if (!cell.isAmbiguous()) {
@@ -690,16 +692,133 @@ void SessionController::submitKeystrokes(const QString &text) {
     setState(FloatingSessionState::Editing);
   }
 
+  if (text.isEmpty()) {
+    m_outputPreview = StandardOutputPreview{};
+    m_learningTipText = QString();
+    m_learningTipVisible = false;
+    emit outputPreviewTextChanged();
+    emit outputPreviewStateChanged();
+    emit learningTipTextChanged();
+    emit learningTipVisibleChanged();
+    return;
+  }
+
   if (m_modelAvailable && m_debounceScheduler) {
-    // FR-007：DebounceScheduler 最终转交给 LlmEngine::generate() 的"输入快照"
-    // 改为 lattice.toAnnotatedPromptText()（携带 ⟦候选|权重⟧ 结构化标注），
-    // 而非规整化展示字符串，供慢流结合上下文消歧（contracts/
-    // llm-prompt-annotation-contract.md）。
+    // FR-007：转交带 ⟦候选|权重⟧ 标注的提示文本供慢流结合上下文消歧
     const QString slowPathInput = m_fastCorrector ? lattice.toAnnotatedPromptText() : text;
     m_debounceScheduler->onInputChanged(slowPathInput);
     m_outputPreview.generationState = m_debounceScheduler->state();
     emit outputPreviewStateChanged();
   }
+}
+
+QVariantList SessionController::currentCandidates() const {
+  QVariantList list;
+  const auto &lattice = m_normalizedCandidate.lattice;
+  if (lattice.currentTokenIndex < 0 ||
+      lattice.currentTokenIndex >= static_cast<int>(lattice.cells.size())) {
+    return list;
+  }
+  const auto &cell = lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)];
+  if (cell.candidates.empty() ||
+      (cell.candidates.size() == 1 &&
+       cell.candidates.front().source == babel::fastpath::CandidateEntry::Source::Passthrough)) {
+    return list;
+  }
+
+  const int count = std::min(kImeCandidatePageSize, static_cast<int>(cell.candidates.size()));
+  for (int i = 0; i < count; ++i) {
+    QVariantMap item;
+    item.insert(QStringLiteral("number"), i + 1);
+    item.insert(QStringLiteral("text"), cell.candidates[static_cast<std::size_t>(i)].surfaceForm);
+    list.push_back(std::move(item));
+  }
+  return list;
+}
+
+void SessionController::selectCandidate(int number) {
+  if (number < 1 || number > kImeCandidatePageSize) {
+    return;
+  }
+  const auto &lattice = m_normalizedCandidate.lattice;
+  if (lattice.currentTokenIndex < 0 ||
+      lattice.currentTokenIndex >= static_cast<int>(lattice.cells.size())) {
+    return;
+  }
+  const auto &cell = lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)];
+  if (cell.candidates.size() == 1 &&
+      cell.candidates.front().source == babel::fastpath::CandidateEntry::Source::Passthrough) {
+    return;
+  }
+  const std::size_t candIdx = static_cast<std::size_t>(number - 1);
+  if (candIdx >= cell.candidates.size()) {
+    return;
+  }
+
+  const QString raw = m_rawDraft.content;
+  if (cell.tokenStart < 0 || cell.tokenEnd < cell.tokenStart || cell.tokenEnd > raw.size()) {
+    return;
+  }
+
+  const QString selected = cell.candidates[candIdx].surfaceForm;
+  const QString prefix = raw.left(cell.tokenStart);
+  const QString suffix = raw.mid(cell.tokenEnd);
+  const bool needSpace =
+      suffix.isEmpty() || !babel::fastpath::FastCorrector::isWordBoundaryDelimiter(suffix[0]);
+  const QString spacer = needSpace ? QStringLiteral(" ") : QString();
+  const QString newText = prefix + selected + spacer + suffix;
+  const int newCursor = static_cast<int>(prefix.size() + selected.size() + spacer.size());
+
+  submitKeystrokes(newText, newCursor);
+  emit candidateReplacementReady(newText, newCursor);
+}
+
+void SessionController::setMainWindowVisible(bool visible) {
+  if (m_mainWindowVisible == visible) {
+    return;
+  }
+  m_mainWindowVisible = visible;
+  emit mainWindowVisibleChanged();
+}
+
+void SessionController::requestShowMainWindow() {
+  if (!m_mainWindowVisible) {
+    m_mainWindowVisible = true;
+    emit mainWindowVisibleChanged();
+  }
+  emit mainWindowActivateRequested();
+}
+
+void SessionController::confirmWorkbench() {
+  QString resolved;
+  if (m_outputPreview.generationState == GenerationState::Ready && !m_outputPreview.content.isEmpty()) {
+    resolved = m_outputPreview.content;
+  } else if (!m_normalizedCandidate.content.isEmpty()) {
+    resolved = m_normalizedCandidate.content;
+  } else {
+    resolved = m_rawDraft.content;
+  }
+
+  if (m_clipboardWriter && !resolved.isEmpty()) {
+    m_clipboardWriter->write(resolved);
+  }
+  if (!resolved.isEmpty()) {
+    m_workbenchCommittedText = resolved;
+    m_workbenchHistory.prepend(resolved);
+  }
+  resetSessionData();
+  if (!resolved.isEmpty()) {
+    emit workbenchCommittedTextChanged();
+  }
+}
+
+void SessionController::clearWorkbenchHistory() {
+  if (m_workbenchCommittedText.isEmpty() && m_workbenchHistory.isEmpty()) {
+    return;
+  }
+  m_workbenchCommittedText.clear();
+  m_workbenchHistory.clear();
+  emit workbenchCommittedTextChanged();
 }
 
 void SessionController::pollSlowPath() {
@@ -837,17 +956,44 @@ void SessionController::cancel() {
   setState(FloatingSessionState::Hidden);
 }
 
-QString SessionController::composingPreeditText() const {
-  std::string out;
-  for (const auto &seg : m_imeSelectedSegments) {
-    out += seg.surfaceForm;
+namespace {
+
+void popLastUtf8Char(std::string &utf8) {
+  while (!utf8.empty()) {
+    const unsigned char last = static_cast<unsigned char>(utf8.back());
+    utf8.pop_back();
+    if ((last & 0xC0) != 0x80) {
+      break;
+    }
   }
-  if (!m_imeSelectedSegments.empty() && !m_imeFormattedRemainingPreedit.empty()) {
-    out.push_back(' ');
-  }
-  out += m_imeFormattedRemainingPreedit;
-  return QString::fromStdString(out);
 }
+
+bool isPureAsciiLatinToken(const QString &qToken) {
+  if (qToken.isEmpty()) {
+    return false;
+  }
+  bool hasAlpha = false;
+  for (const QChar ch : qToken) {
+    const ushort uc = ch.unicode();
+    if ((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z')) {
+      hasAlpha = true;
+    } else if (uc != '\'') {
+      return false;
+    }
+  }
+  return hasAlpha;
+}
+
+std::string toLowerAsciiCopy(const std::string &s) {
+  std::string out(s.size(), '\0');
+  std::transform(s.begin(), s.end(), out.begin(),
+                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return out;
+}
+
+}  // namespace
+
+QString SessionController::composingPreeditText() const { return QString::fromStdString(m_imeComposingText); }
 
 QStringList SessionController::candidateList() const {
   QStringList list;
@@ -871,44 +1017,118 @@ int SessionController::candidatePageIndex() const {
 
 int SessionController::candidateTotalPages() const { return totalImePages(); }
 
-void SessionController::resetImeSession() {
-  const bool hadState = !m_imeComposingText.empty() || !m_imeSelectedSegments.empty() || !m_imeAllCandidates.empty();
+void SessionController::clearImeBuffersOnly() {
+  const bool hadState = !m_imeComposingText.empty() || !m_imeHistoryStack.empty() || !m_imeAllCandidates.empty();
   m_imeComposingText.clear();
-  m_imeSelectedSegments.clear();
+  m_imeHistoryStack.clear();
   m_imeAllCandidates.clear();
-  m_imeFormattedRemainingPreedit.clear();
+  m_imeTrailingWordStartByte = 0;
   m_imeCurrentPage = 0;
   if (hadState) {
-    spdlog::debug("[IME] resetImeSession cleared active composition");
     emit imeCompositionChanged();
   }
 }
 
+void SessionController::resetImeSession() {
+  const bool hadSessionContent = !m_imeComposingText.empty() || !m_imeHistoryStack.empty() ||
+                                 !m_imeAllCandidates.empty() || !m_rawDraft.content.isEmpty() ||
+                                 !m_outputPreview.content.isEmpty();
+  clearImeBuffersOnly();
+  if (hadSessionContent) {
+    m_rawDraft = RawDraftText{};
+    m_normalizedCandidate = NormalizedCandidateText{};
+    m_outputPreview = StandardOutputPreview{};
+    m_learningTipText = QString();
+    m_learningTipVisible = false;
+    emit rawInputSlotTextChanged();
+    emit currentCandidatesChanged();
+    emit outputPreviewTextChanged();
+    emit outputPreviewStateChanged();
+    emit learningTipTextChanged();
+    emit learningTipVisibleChanged();
+    spdlog::debug("[IME] resetImeSession cleared active composition and shared session preview");
+  }
+}
+
+void SessionController::syncImeComposingPipeline() {
+  const QString qBuffer = QString::fromStdString(m_imeComposingText);
+  submitKeystrokes(qBuffer, static_cast<int>(qBuffer.size()));
+  refreshImeCandidates();
+  emit imeCompositionChanged();
+}
+
 void SessionController::refreshImeCandidates() {
+  m_imeAllCandidates.clear();
+  m_imeTrailingWordStartByte = 0;
+
   if (m_imeComposingText.empty()) {
-    m_imeAllCandidates.clear();
-    m_imeFormattedRemainingPreedit.clear();
     m_imeCurrentPage = 0;
     return;
   }
 
-  if (m_fastCorrector) {
-    const auto seg = m_fastCorrector->queryImePinyin(m_imeComposingText);
-    m_imeFormattedRemainingPreedit = seg.formattedPreedit;
-    m_imeAllCandidates = seg.candidates;
-  } else {
-    m_imeFormattedRemainingPreedit = m_imeComposingText;
-    m_imeAllCandidates = {
-        babel::fastpath::ImeCandidate{m_imeComposingText, m_imeComposingText.size(), 1.0},
-    };
+  const QString qText = QString::fromStdString(m_imeComposingText);
+  int idx = static_cast<int>(qText.size()) - 1;
+  while (idx >= 0 && !babel::fastpath::FastCorrector::isWordBoundaryDelimiter(qText[idx])) {
+    --idx;
+  }
+  const int tokenCharStart = idx + 1;
+  const QString trailingQ = qText.mid(tokenCharStart);
+  m_imeTrailingWordStartByte = static_cast<std::size_t>(qText.left(tokenCharStart).toUtf8().size());
+
+  if (!isPureAsciiLatinToken(trailingQ)) {
+    m_imeCurrentPage = 0;
+    return;
+  }
+
+  const std::string trailingAscii = trailingQ.toStdString();
+  const std::string lowerTrailing = toLowerAsciiCopy(trailingAscii);
+
+  if (!m_fastCorrector) {
+    m_imeAllCandidates.push_back(babel::fastpath::ImeCandidate{trailingAscii, trailingAscii.size(), 1.0});
+    m_imeCurrentPage = 0;
+    return;
+  }
+
+  std::unordered_set<std::string> seen;
+  const auto &lattice = m_normalizedCandidate.lattice;
+  if (lattice.currentTokenIndex >= 0 &&
+      lattice.currentTokenIndex < static_cast<int>(lattice.cells.size())) {
+    const auto &activeCell = lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)];
+    for (const auto &cand : activeCell.candidates) {
+      if (cand.source == babel::fastpath::CandidateEntry::Source::EnglishWordListPassthrough ||
+          cand.source == babel::fastpath::CandidateEntry::Source::EnglishPrefixTrie) {
+        const std::string surface = cand.surfaceForm.toStdString();
+        if (seen.insert(surface).second) {
+          m_imeAllCandidates.push_back(
+              babel::fastpath::ImeCandidate{surface, trailingAscii.size(), cand.rawWeight});
+        }
+      }
+    }
+  }
+
+  const auto seg = m_fastCorrector->queryImePinyin(lowerTrailing, 90);
+  for (const auto &cand : seg.candidates) {
+    if (seen.insert(cand.surfaceForm).second) {
+      m_imeAllCandidates.push_back(cand);
+    }
+  }
+
+  if (m_imeAllCandidates.empty()) {
+    m_imeAllCandidates.push_back(babel::fastpath::ImeCandidate{trailingAscii, trailingAscii.size(), 1.0});
   }
 
   const int pages = totalImePages();
-  if (pages <= 0) {
-    m_imeCurrentPage = 0;
-  } else {
-    m_imeCurrentPage = std::clamp(m_imeCurrentPage, 0, pages - 1);
+  m_imeCurrentPage = (pages > 0) ? std::clamp(m_imeCurrentPage, 0, pages - 1) : 0;
+}
+
+std::string SessionController::resolveCurrentImePreviewText() const {
+  if (m_outputPreview.generationState == GenerationState::Ready && !m_outputPreview.content.isEmpty()) {
+    return m_outputPreview.content.toStdString();
   }
+  if (!m_normalizedCandidate.content.isEmpty()) {
+    return m_normalizedCandidate.content.toStdString();
+  }
+  return m_imeComposingText;
 }
 
 int SessionController::totalImePages() const {
@@ -922,14 +1142,12 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
   babel::ipc::KeyDownResponsePayload resp;
   resp.consumed = true;
   resp.action = "UPDATE_PREEDIT";
-
-  for (const auto &seg : m_imeSelectedSegments) {
-    resp.markedText += seg.surfaceForm;
+  resp.markedText = m_imeComposingText;
+  resp.previewText = resolveCurrentImePreviewText();
+  resp.previewState = outputPreviewState().toStdString();
+  if (m_learningTipVisible && !m_learningTipText.isEmpty()) {
+    resp.learningTip = m_learningTipText.toStdString();
   }
-  if (!m_imeSelectedSegments.empty() && !m_imeFormattedRemainingPreedit.empty()) {
-    resp.markedText.push_back(' ');
-  }
-  resp.markedText += m_imeFormattedRemainingPreedit;
 
   const int pages = totalImePages();
   resp.totalPages = pages;
@@ -944,41 +1162,46 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
   return resp;
 }
 
+babel::ipc::KeyDownResponsePayload SessionController::pollImePreview() const {
+  if (m_imeComposingText.empty()) {
+    return babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
+  }
+  return buildImePreeditResponse();
+}
+
 babel::ipc::KeyDownResponsePayload SessionController::selectImeCandidateInPage(int indexInPage) {
-  if (indexInPage < 0 || indexInPage >= kImeCandidatePageSize) {
+  if (indexInPage < 0 || indexInPage >= kImeCandidatePageSize || m_imeAllCandidates.empty()) {
     return buildImePreeditResponse();
   }
 
   const std::size_t globalIdx =
       static_cast<std::size_t>(m_imeCurrentPage) * kImeCandidatePageSize + static_cast<std::size_t>(indexInPage);
-  if (globalIdx >= m_imeAllCandidates.size()) {
+  if (globalIdx >= m_imeAllCandidates.size() || m_imeTrailingWordStartByte > m_imeComposingText.size()) {
     return buildImePreeditResponse();
   }
 
   const auto cand = m_imeAllCandidates[globalIdx];
+  const std::string trailing = m_imeComposingText.substr(m_imeTrailingWordStartByte);
   const std::size_t consumeLen =
-      (cand.matchedLength > 0 && cand.matchedLength <= m_imeComposingText.size())
-          ? cand.matchedLength
-          : m_imeComposingText.size();
+      (cand.matchedLength > 0 && cand.matchedLength <= trailing.size()) ? cand.matchedLength : trailing.size();
 
-  const std::string consumed = m_imeComposingText.substr(0, consumeLen);
-  m_imeSelectedSegments.push_back(ImeSelectedSegment{cand.surfaceForm, consumed});
-  m_imeComposingText.erase(0, consumeLen);
-
-  if (m_imeComposingText.empty()) {
-    babel::ipc::KeyDownResponsePayload commitResp;
-    commitResp.consumed = true;
-    commitResp.action = "COMMIT_TEXT";
-    for (const auto &seg : m_imeSelectedSegments) {
-      commitResp.commitText += seg.surfaceForm;
-    }
-    resetImeSession();
-    return commitResp;
+  const std::string previousText = m_imeComposingText;
+  const std::string prefix = m_imeComposingText.substr(0, m_imeTrailingWordStartByte);
+  std::string remainingInWord = trailing.substr(consumeLen);
+  while (!remainingInWord.empty() && remainingInWord.front() == '\'') {
+    remainingInWord.erase(remainingInWord.begin());
   }
 
+  std::string updated = prefix + cand.surfaceForm;
+  updated.push_back(' ');
+  if (!remainingInWord.empty()) {
+    updated += remainingInWord;
+  }
+
+  m_imeHistoryStack.push_back(ImeHistoryEntry{updated, previousText});
+  m_imeComposingText = std::move(updated);
   m_imeCurrentPage = 0;
-  refreshImeCandidates();
-  emit imeCompositionChanged();
+  syncImeComposingPipeline();
   return buildImePreeditResponse();
 }
 
@@ -990,10 +1213,10 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
     const auto elapsedUs =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
     spdlog::debug(
-        "[IME] keyDown(keyCode={}, chars='{}', mods=0x{:x}) -> action={} consumed={} marked='{}' commit='{}' "
-        "cands={} page={}/{} ({}us)",
-        keyCode, characters, modifiers, resp.action, resp.consumed, resp.markedText, resp.commitText,
-        resp.candidates.size(), resp.pageIndex, resp.totalPages, elapsedUs);
+        "[IME] keyDown(keyCode={}, chars='{}', mods=0x{:x}) -> action={} consumed={} marked='{}' preview='{}' "
+        "state={} commit='{}' cands={} page={}/{} ({}us)",
+        keyCode, characters, modifiers, resp.action, resp.consumed, resp.markedText, resp.previewText,
+        resp.previewState, resp.commitText, resp.candidates.size(), resp.pageIndex, resp.totalPages, elapsedUs);
     if (elapsedUs > 5000) {
       spdlog::warn("[IME] Slow keyDown handling detected: {}us for composing='{}'", elapsedUs, m_imeComposingText);
     }
@@ -1005,175 +1228,104 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
   constexpr int kOptionMask = 1 << 19;
   constexpr int kCommandMask = 1 << 20;
   if ((modifiers & (kControlMask | kOptionMask | kCommandMask)) != 0) {
-    if (!m_imeComposingText.empty() || !m_imeSelectedSegments.empty()) {
+    if (!m_imeComposingText.empty()) {
       resetImeSession();
     }
-    return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0});
+    return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
   }
 
-  const bool isComposing = !m_imeComposingText.empty() || !m_imeSelectedSegments.empty();
-  if (!isComposing) {
-    if (!characters.empty() && characters[0] >= 'a' && characters[0] <= 'z') {
+  if (m_imeComposingText.empty()) {
+    if (characters.size() == 1 &&
+        ((characters[0] >= 'a' && characters[0] <= 'z') || (characters[0] >= 'A' && characters[0] <= 'Z'))) {
       m_imeComposingText.push_back(characters[0]);
       m_imeCurrentPage = 0;
-      refreshImeCandidates();
-      emit imeCompositionChanged();
+      syncImeComposingPipeline();
       return finishWithLog(buildImePreeditResponse());
     }
-    return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0});
+    return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
   }
 
-  // macOS 键码对应（US ANSI 键盘布局）：
-  // 53: Escape, 36/76: Return/Enter, 51: Backspace/Delete, 49: Space, 27: Minus, 24: Equal
+  // macOS 键码对应（US ANSI）：53=Escape, 36/76=Return/Enter, 51=Backspace, 49=Space, 27=Minus, 24=Equal
   if (keyCode == 53) {
     resetImeSession();
-    return finishWithLog(babel::ipc::KeyDownResponsePayload{true, "UPDATE_PREEDIT", "", "", {}, 0, 0});
+    return finishWithLog(
+        babel::ipc::KeyDownResponsePayload{true, "UPDATE_PREEDIT", "", "", {}, 0, 0, "", "Idle", ""});
   }
 
   if (keyCode == 36 || keyCode == 76) {
     babel::ipc::KeyDownResponsePayload commitResp;
     commitResp.consumed = true;
     commitResp.action = "COMMIT_TEXT";
-    for (const auto &seg : m_imeSelectedSegments) {
-      commitResp.commitText += seg.surfaceForm;
-    }
-    commitResp.commitText += m_imeComposingText;
+    commitResp.commitText = resolveCurrentImePreviewText();
     resetImeSession();
     return finishWithLog(std::move(commitResp));
   }
 
   if (keyCode == 51) {
-    if (!m_imeSelectedSegments.empty()) {
-      const ImeSelectedSegment last = m_imeSelectedSegments.back();
-      m_imeSelectedSegments.pop_back();
-      m_imeComposingText.insert(0, last.consumedPinyin);
-      m_imeCurrentPage = 0;
-      refreshImeCandidates();
-      emit imeCompositionChanged();
-      return finishWithLog(buildImePreeditResponse());
+    if (!m_imeHistoryStack.empty() && m_imeHistoryStack.back().textAfter == m_imeComposingText) {
+      m_imeComposingText = m_imeHistoryStack.back().textBefore;
+      m_imeHistoryStack.pop_back();
+    } else {
+      popLastUtf8Char(m_imeComposingText);
     }
-    if (!m_imeComposingText.empty()) {
-      m_imeComposingText.pop_back();
-    }
+
     if (m_imeComposingText.empty()) {
       resetImeSession();
-      return finishWithLog(babel::ipc::KeyDownResponsePayload{true, "UPDATE_PREEDIT", "", "", {}, 0, 0});
+      return finishWithLog(
+          babel::ipc::KeyDownResponsePayload{true, "UPDATE_PREEDIT", "", "", {}, 0, 0, "", "Idle", ""});
     }
     m_imeCurrentPage = 0;
-    refreshImeCandidates();
-    emit imeCompositionChanged();
+    syncImeComposingPipeline();
     return finishWithLog(buildImePreeditResponse());
   }
 
-  if (keyCode == 49) {
-    return finishWithLog(selectImeCandidateInPage(0));
+  // 方案 A：Space 追加空格进整句缓冲草稿，触发词切分与整句更新，不强行单字提交
+  if (keyCode == 49 || characters == " ") {
+    m_imeComposingText.push_back(' ');
+    m_imeCurrentPage = 0;
+    syncImeComposingPipeline();
+    return finishWithLog(buildImePreeditResponse());
   }
 
-  if (characters.size() == 1 && characters[0] >= '1' && characters[0] <= '9') {
-    return finishWithLog(selectImeCandidateInPage(characters[0] - '1'));
-  }
-
-  if (characters == "-" || keyCode == 27) {
-    if (m_imeCurrentPage > 0) {
-      --m_imeCurrentPage;
-      emit imeCompositionChanged();
+  // 仅当末尾存在有效候选时，数字键 1–9 与 `-`/`=` 执行候选替换与翻页；否则按普通字符追加进混输句
+  if (!m_imeAllCandidates.empty()) {
+    if (characters.size() == 1 && characters[0] >= '1' && characters[0] <= '9') {
+      const int idxInPage = characters[0] - '1';
+      const std::size_t globalIdx =
+          static_cast<std::size_t>(m_imeCurrentPage) * kImeCandidatePageSize + static_cast<std::size_t>(idxInPage);
+      if (globalIdx < m_imeAllCandidates.size()) {
+        return finishWithLog(selectImeCandidateInPage(idxInPage));
+      }
+      return finishWithLog(buildImePreeditResponse());
     }
-    return finishWithLog(buildImePreeditResponse());
-  }
-
-  if (characters == "=" || keyCode == 24) {
-    if (m_imeCurrentPage + 1 < totalImePages()) {
-      ++m_imeCurrentPage;
-      emit imeCompositionChanged();
+    if (characters == "-" || keyCode == 27) {
+      if (m_imeCurrentPage > 0) {
+        --m_imeCurrentPage;
+        emit imeCompositionChanged();
+      }
+      return finishWithLog(buildImePreeditResponse());
     }
-    return finishWithLog(buildImePreeditResponse());
-  }
-
-  if (!characters.empty()) {
-    const unsigned char ch = static_cast<unsigned char>(characters[0]);
-    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '\'') {
-      m_imeComposingText.push_back(ch == '\'' ? '\'' : static_cast<char>(std::tolower(ch)));
-      m_imeCurrentPage = 0;
-      refreshImeCandidates();
-      emit imeCompositionChanged();
+    if (characters == "=" || keyCode == 24) {
+      if (m_imeCurrentPage + 1 < totalImePages()) {
+        ++m_imeCurrentPage;
+        emit imeCompositionChanged();
+      }
       return finishWithLog(buildImePreeditResponse());
     }
   }
 
-  // 组合态内未定义按键保持消费并维持当前预编辑，防止中断输入会话
-  return finishWithLog(buildImePreeditResponse());
-}
-
-void SessionController::applyFloatingCommitText(const std::string &commitText) {
-  const QString committed = QString::fromStdString(commitText);
-  if (committed.isEmpty()) {
-    return;
-  }
-  submitKeystrokes(m_rawDraft.content + committed);
-  emit imeTextCommitted(committed);
-}
-
-bool SessionController::handleFloatingKeyPress(int qtKey, const QString &text, int qtModifiers) {
-  int macKeyCode = 0;
-  switch (qtKey) {
-    case Qt::Key_Escape:
-      macKeyCode = 53;
-      break;
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
-      macKeyCode = 36;
-      break;
-    case Qt::Key_Backspace:
-      macKeyCode = 51;
-      break;
-    case Qt::Key_Space:
-      macKeyCode = 49;
-      break;
-    case Qt::Key_Minus:
-      macKeyCode = 27;
-      break;
-    case Qt::Key_Equal:
-      macKeyCode = 24;
-      break;
-    default:
-      macKeyCode = 0;
-      break;
-  }
-
-  int macModifiers = 0;
-  if ((qtModifiers & Qt::MetaModifier) != 0) {
-    macModifiers |= (1 << 18);  // macOS Control
-  }
-  if ((qtModifiers & Qt::AltModifier) != 0) {
-    macModifiers |= (1 << 19);  // macOS Option
-  }
-  if ((qtModifiers & Qt::ControlModifier) != 0) {
-    macModifiers |= (1 << 20);  // macOS Command
-  }
-
-  std::string cleanChars;
-  for (const QChar qch : text) {
-    const ushort uc = qch.unicode();
-    if (uc >= 0x20 && uc <= 0x7E) {
-      cleanChars.push_back(static_cast<char>(uc));
+  // 追加可打印字符（字母、标点、数字等）继续混合整句组合
+  if (!characters.empty()) {
+    const unsigned char first = static_cast<unsigned char>(characters[0]);
+    if (first >= 0x20 && first != 0x7F) {
+      m_imeComposingText += characters;
+      m_imeCurrentPage = 0;
+      syncImeComposingPipeline();
+      return finishWithLog(buildImePreeditResponse());
     }
   }
 
-  const auto resp = handleImeKeyDown(macKeyCode, cleanChars, macModifiers);
-  if (!resp.consumed) {
-    return false;
-  }
-  if (resp.action == "COMMIT_TEXT") {
-    applyFloatingCommitText(resp.commitText);
-  }
-  return true;
-}
-
-void SessionController::selectFloatingCandidate(int indexInPage) {
-  const auto resp = selectImeCandidateInPage(indexInPage);
-  if (resp.action == "COMMIT_TEXT") {
-    applyFloatingCommitText(resp.commitText);
-  }
+  return finishWithLog(buildImePreeditResponse());
 }
 
 }  // namespace babel::session

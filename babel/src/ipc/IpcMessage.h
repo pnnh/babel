@@ -11,6 +11,7 @@ enum class MessageType {
   Unknown,
   Hello,
   KeyDown,
+  PollPreview,
   Reset,
   Commit,
   Heartbeat
@@ -33,6 +34,9 @@ struct KeyDownResponsePayload {
   std::vector<std::string> candidates;  ///< 当前页候选词列表（最多 9 项，对应 1~9）
   int pageIndex = 0;                    ///< 当前页码（从 0 开始）
   int totalPages = 0;                   ///< 总页数
+  std::string previewText;              ///< 整句实时中文预览（快流规整或慢流 AI 译写）
+  std::string previewState;             ///< 预览生成状态（Idle/Debouncing/Generating/Ready/Stale）
+  std::string learningTip;              ///< 慢流英文学习提示（中/高配且开启开关时非空）
 };
 
 struct HelloResponsePayload {
@@ -54,7 +58,8 @@ struct IpcMessage {
   static std::optional<IpcMessage> fromJson(const std::string &jsonStr);
 
   /// 快捷构造响应报文
-  static IpcMessage makeKeyDownResponse(uint64_t seq, const KeyDownResponsePayload &payload);
+  static IpcMessage makeKeyDownResponse(uint64_t seq, const KeyDownResponsePayload &payload,
+                                        MessageType responseType = MessageType::KeyDown);
   static IpcMessage makeHelloResponse(uint64_t seq, const HelloResponsePayload &payload);
 };
 

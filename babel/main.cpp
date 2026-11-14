@@ -6,11 +6,15 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QFile>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QTimer>
 
+#include <chrono>
 #include <filesystem>
+#include <memory>
 #include <system_error>
 #include <thread>
 
@@ -107,6 +111,44 @@ void deployBundledCommonEnglishWordsIfNeeded() {
   spdlog::info("main: 已将随包高频英文常用词表首次部署到约定目录 {}", destPath.string());
 }
 
+/// 监听应用激活事件（点击 macOS Dock 图标）：仅当非全局热键浮窗独占阶段且已度过启动初期，
+/// 才唤醒并前置主窗口工作台，避免 `--daemon` 冷启动瞬间被系统激活事件误弹出窗口。
+class ApplicationActivateFilter : public QObject {
+ public:
+  ApplicationActivateFilter(babel::session::SessionController *controller, bool startedAsDaemon,
+                            QObject *parent = nullptr)
+      : QObject(parent),
+        m_controller(controller),
+        m_startedAsDaemon(startedAsDaemon),
+        m_startedAt(std::chrono::steady_clock::now()) {}
+
+  /// 检查宽限期与浮窗状态，满足条件时唤醒主窗口工作台
+  void tryActivateMainWindow() {
+    if (!m_controller) {
+      return;
+    }
+    const auto elapsed = std::chrono::steady_clock::now() - m_startedAt;
+    const bool pastDaemonGrace = !m_startedAsDaemon || elapsed > std::chrono::milliseconds(600);
+    if (pastDaemonGrace &&
+        m_controller->sessionState() == babel::session::FloatingSessionState::Hidden) {
+      m_controller->requestShowMainWindow();
+    }
+  }
+
+ protected:
+  bool eventFilter(QObject *watched, QEvent *event) override {
+    if (event && event->type() == QEvent::ApplicationActivate) {
+      tryActivateMainWindow();
+    }
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  babel::session::SessionController *m_controller = nullptr;
+  bool m_startedAsDaemon = false;
+  std::chrono::steady_clock::time_point m_startedAt;
+};
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -121,6 +163,7 @@ int main(int argc, char *argv[]) {
   babel::logging::DaemonLogger::initialize();
 
   QApplication app(argc, argv);
+  app.setQuitOnLastWindowClosed(false);
   app.setApplicationDisplayName(QStringLiteral("Babel"));
   app.setOrganizationDomain(QStringLiteral("huable.xyz"));
   app.setOrganizationName(QStringLiteral("Huable"));
@@ -136,23 +179,27 @@ int main(int argc, char *argv[]) {
   deployBundledDictionariesIfNeeded();
   deployBundledCommonEnglishWordsIfNeeded();
 
-  if (isDaemon) {
-    spdlog::info("main: 运行模式: 守护进程 (Daemon Mode)");
-    babel::session::SessionController sessionController;
-    sessionController.bootstrapPlatformDefaults();
-
-    auto server = std::make_unique<babel::ipc::UnixDomainSocketServer>(&sessionController, &app);
-    if (!server->start()) {
-      spdlog::error("main: 启动 Unix Domain Socket 服务失败");
-      return -1;
-    }
-    return app.exec();
-  }
-
-  // Standalone 模式：启动现有 Qt QML 浮窗界面
-  spdlog::info("main: 运行模式: 独立浮窗 (Standalone Mode)");
+  spdlog::info("main: 启动统一单进程运行时（初始主窗口可见: {}, IPC Daemon 常驻开启）", !isDaemon);
   babel::session::SessionController sessionController;
   sessionController.bootstrapPlatformDefaults();
+  sessionController.setMainWindowVisible(!isDaemon);
+
+  auto server = std::make_unique<babel::ipc::UnixDomainSocketServer>(&sessionController, &app);
+  if (!server->start()) {
+    spdlog::error("main: 启动 Unix Domain Socket 服务失败");
+    if (isDaemon) {
+      return -1;
+    }
+  }
+
+  ApplicationActivateFilter activateFilter(&sessionController, isDaemon);
+  app.installEventFilter(&activateFilter);
+  QObject::connect(&app, &QGuiApplication::applicationStateChanged, &activateFilter,
+                   [&activateFilter](Qt::ApplicationState state) {
+                     if (state == Qt::ApplicationActive) {
+                       activateFilter.tryActivateMainWindow();
+                     }
+                   });
 
   QQmlApplicationEngine engine;
   qmlRegisterSingletonInstance<babel::session::SessionController>("quick", 1, 0, "SessionController",

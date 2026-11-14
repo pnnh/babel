@@ -191,7 +191,8 @@ TEST(IpcProtocolTest, FastCorrectorQueryImePinyinSegmentsAndMergesCandidates) {
 }
 
 TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAndPaging) {
-  auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
+  auto corrector = std::make_shared<FastCorrector>(
+      makeImeTestDictionary(), EnglishWordList::fromWords({"today", "hello"}));
   UnixDomainSocketServer server(corrector);
 
   // 非组合态下空格/数字/回车/Esc/退格全部透传
@@ -201,13 +202,14 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAn
   EXPECT_FALSE(server.handleKeyDown(53, "").consumed);
   EXPECT_FALSE(server.handleKeyDown(51, "").consumed);
 
-  // 输入 "hao" 进入组合态并触发多页候选
+  // 输入 "hao" 进入组合态并触发多页候选 + 上层实时预览
   server.handleKeyDown(4, "h");
   server.handleKeyDown(0, "a");
   const auto r3 = server.handleKeyDown(31, "o");
   EXPECT_TRUE(r3.consumed);
   EXPECT_EQ(r3.action, "UPDATE_PREEDIT");
   EXPECT_EQ(r3.markedText, "hao");
+  EXPECT_EQ(r3.previewText, "好");
   EXPECT_EQ(r3.pageIndex, 0);
   EXPECT_GE(r3.totalPages, 2);
   ASSERT_EQ(r3.candidates.size(), 9u);
@@ -224,20 +226,47 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAn
   EXPECT_EQ(prevPage.pageIndex, 0);
   EXPECT_EQ(prevPage.candidates[0], "好");
 
-  // 数字键 '2' 选择第 2 项上屏
-  const auto commitSecond = server.handleKeyDown(19, "2");
+  // 方案 A：数字键 '2' 原地替换末尾词并保持整句组合态，支持 Backspace 撤销回退
+  const auto selectSecond = server.handleKeyDown(19, "2");
+  EXPECT_TRUE(selectSecond.consumed);
+  EXPECT_EQ(selectSecond.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(selectSecond.markedText, "号 ");
+  EXPECT_EQ(selectSecond.previewText, "号");
+
+  const auto rollback = server.handleKeyDown(51, "");
+  EXPECT_TRUE(rollback.consumed);
+  EXPECT_EQ(rollback.markedText, "hao");
+
+  // 重新选 '2' 后按回车一次性提交整句结果
+  server.handleKeyDown(19, "2");
+  const auto commitSecond = server.handleKeyDown(36, "\r");
   EXPECT_TRUE(commitSecond.consumed);
   EXPECT_EQ(commitSecond.action, "COMMIT_TEXT");
   EXPECT_EQ(commitSecond.commitText, "号");
 
-  // 输入 "zhege" 后按空格确认首选 "这个"
-  for (const char ch : std::string("zhege")) {
+  // 整句混输："wo today zhege"（空格保留进 Marked Text 且不单字上屏）
+  for (const char ch : std::string("wo")) {
     server.handleKeyDown(0, std::string(1, ch));
   }
-  const auto spaceCommit = server.handleKeyDown(49, " ");
-  EXPECT_TRUE(spaceCommit.consumed);
-  EXPECT_EQ(spaceCommit.action, "COMMIT_TEXT");
-  EXPECT_EQ(spaceCommit.commitText, "这个");
+  const auto afterSpace1 = server.handleKeyDown(49, " ");
+  EXPECT_TRUE(afterSpace1.consumed);
+  EXPECT_EQ(afterSpace1.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(afterSpace1.markedText, "wo ");
+  EXPECT_EQ(afterSpace1.previewText, "我");
+  EXPECT_TRUE(afterSpace1.candidates.empty());
+
+  for (const char ch : std::string("today zhege")) {
+    server.handleKeyDown(0, std::string(1, ch));
+  }
+  const auto mixedPreedit = server.pollPreview();
+  EXPECT_EQ(mixedPreedit.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(mixedPreedit.markedText, "wo today zhege");
+  EXPECT_EQ(mixedPreedit.previewText, "我today这个");
+
+  const auto mixedCommit = server.handleKeyDown(36, "\r");
+  EXPECT_TRUE(mixedCommit.consumed);
+  EXPECT_EQ(mixedCommit.action, "COMMIT_TEXT");
+  EXPECT_EQ(mixedCommit.commitText, "我today这个");
 }
 
 TEST(IpcProtocolTest, UnixDomainSocketServerStepwiseSelectionAndBackspaceRollback) {
@@ -250,11 +279,12 @@ TEST(IpcProtocolTest, UnixDomainSocketServerStepwiseSelectionAndBackspaceRollbac
   }
   EXPECT_TRUE(latest.consumed);
   EXPECT_EQ(latest.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(latest.markedText, "wo jin tian");
+  EXPECT_EQ(latest.markedText, "wojintian");
+  EXPECT_EQ(latest.previewText, "我今天");
   ASSERT_FALSE(latest.candidates.empty());
   EXPECT_EQ(latest.candidates[0], "我今天");
 
-  // 查找前缀单字 "我" 的 1-based 序号（若在后续项）
+  // 查找前缀单字 "我" 的 1-based 序号
   int woDigit = -1;
   for (std::size_t i = 0; i < latest.candidates.size(); ++i) {
     if (latest.candidates[i] == "我") {
@@ -265,24 +295,25 @@ TEST(IpcProtocolTest, UnixDomainSocketServerStepwiseSelectionAndBackspaceRollbac
   ASSERT_GE(woDigit, 1);
   ASSERT_LE(woDigit, 9);
 
-  // 选择单字 "我" 进入步进组合态
+  // 选择单字 "我" 进入步进组合态（Marked Text 更新为 "我 jintian"，下层刷新剩余拼音候选）
   const auto stepResp = server.handleKeyDown(18 + woDigit - 1, std::to_string(woDigit));
   EXPECT_TRUE(stepResp.consumed);
   EXPECT_EQ(stepResp.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(stepResp.markedText, "我 jin tian");
+  EXPECT_EQ(stepResp.markedText, "我 jintian");
+  EXPECT_EQ(stepResp.previewText, "我今天");
   ASSERT_FALSE(stepResp.candidates.empty());
   EXPECT_EQ(stepResp.candidates[0], "今天");
 
-  // 按 Backspace 回退已选中的 "我"，恢复原始拼音 "wo jin tian"
+  // 按 Backspace 回退已选中的 "我"，恢复原始拼音 "wojintian"
   const auto rollbackResp = server.handleKeyDown(51, "");
   EXPECT_TRUE(rollbackResp.consumed);
   EXPECT_EQ(rollbackResp.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(rollbackResp.markedText, "wo jin tian");
+  EXPECT_EQ(rollbackResp.markedText, "wojintian");
 
-  // 重新选单字 "我" 再按空格选 "今天" 完成整句合并上屏
+  // 重新选单字 "我" 后直接按 Enter 提交整句预览 "我今天"
   const auto stepAgain = server.handleKeyDown(18 + woDigit - 1, std::to_string(woDigit));
-  ASSERT_EQ(stepAgain.markedText, "我 jin tian");
-  const auto finalCommit = server.handleKeyDown(49, " ");
+  ASSERT_EQ(stepAgain.markedText, "我 jintian");
+  const auto finalCommit = server.handleKeyDown(36, "\r");
   EXPECT_TRUE(finalCommit.consumed);
   EXPECT_EQ(finalCommit.action, "COMMIT_TEXT");
   EXPECT_EQ(finalCommit.commitText, "我今天");
@@ -351,41 +382,71 @@ TEST(IpcProtocolTest, ControlCharactersInKeyDownDoNotPolluteComposition) {
   EXPECT_FALSE(server.handleKeyDown(51, "\x08").consumed);
 }
 
-TEST(IpcProtocolTest, StandaloneFloatingKeyPressSharesSameCorePath) {
+TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
+  auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
+  UnixDomainSocketServer server(corrector);
+
+  const auto idle = server.pollPreview();
+  EXPECT_FALSE(idle.consumed);
+  EXPECT_EQ(idle.action, "NONE");
+
+  server.handleKeyDown(4, "h");
+  server.handleKeyDown(0, "a");
+  server.handleKeyDown(31, "o");
+
+  const auto active = server.pollPreview();
+  EXPECT_TRUE(active.consumed);
+  EXPECT_EQ(active.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(active.markedText, "hao");
+  EXPECT_EQ(active.previewText, "好");
+  EXPECT_EQ(active.previewState, "Idle");
+  ASSERT_EQ(active.candidates.size(), 9u);
+
+  const auto msg = IpcMessage::makeKeyDownResponse(7, active, MessageType::PollPreview);
+  const auto frame = msg.serialize();
+  std::vector<uint8_t> buf = frame;
+  const auto decoded = tryExtractFrame(buf);
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded->type, MessageType::PollPreview);
+  const auto payloadObj = QJsonDocument::fromJson(QByteArray::fromStdString(decoded->rawPayloadJson)).object();
+  EXPECT_EQ(payloadObj.value(QStringLiteral("previewText")).toString().toStdString(), "好");
+}
+
+TEST(IpcProtocolTest, WorkbenchAndFloatingWindowShareSame007SelectionPipeline) {
   babel::session::SessionController controller;
-  controller.setFastCorrector(std::make_unique<FastCorrector>(makeImeTestDictionary()));
+  controller.setFastCorrector(
+      std::make_unique<FastCorrector>(makeImeTestDictionary(), EnglishWordList::fromWords({"hen"})));
   controller.onHotkeyToggled();
 
-  QString committedSignalText;
-  QObject::connect(&controller, &babel::session::SessionController::imeTextCommitted,
-                   [&committedSignalText](const QString &t) { committedSignalText += t; });
+  QString replacedText;
+  int replacedCursor = -1;
+  QObject::connect(&controller, &babel::session::SessionController::candidateReplacementReady,
+                   [&replacedText, &replacedCursor](const QString &t, int pos) {
+                     replacedText = t;
+                     replacedCursor = pos;
+                   });
 
-  // 非组合态按 Esc/Return 不应被 IME 吞掉（返回 false 交由浮窗关闭或确认）
-  EXPECT_FALSE(controller.handleFloatingKeyPress(Qt::Key_Escape, QString()));
-  EXPECT_FALSE(controller.handleFloatingKeyPress(Qt::Key_Return, QStringLiteral("\r")));
+  controller.submitKeystrokes(QStringLiteral("hen"), 3);
+  const auto cands = controller.currentCandidates();
+  ASSERT_GE(cands.size(), 2);
+  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "hen");
 
-  // 依次输入 h, a, o 进入统一组合态与分页候选
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_H, QStringLiteral("h")));
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_A, QStringLiteral("a")));
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_O, QStringLiteral("o")));
-  EXPECT_EQ(controller.composingPreeditText().toStdString(), "hao");
-  EXPECT_EQ(controller.candidatePageIndex(), 0);
-  EXPECT_GE(controller.candidateTotalPages(), 2);
-  ASSERT_EQ(controller.candidateList().size(), 9);
-  EXPECT_EQ(controller.candidateList().first().toStdString(), "好");
+  int chineseHenNum = -1;
+  for (const auto &v : cands) {
+    const auto m = v.toMap();
+    if (m.value(QStringLiteral("text")).toString() == QStringLiteral("很")) {
+      chineseHenNum = m.value(QStringLiteral("number")).toInt();
+      break;
+    }
+  }
+  ASSERT_GE(chineseHenNum, 2);
 
-  // 按 '=' 翻到第 2 页，按 '-' 翻回第 1 页
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_Equal, QStringLiteral("=")));
-  EXPECT_EQ(controller.candidatePageIndex(), 1);
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_Minus, QStringLiteral("-")));
-  EXPECT_EQ(controller.candidatePageIndex(), 0);
+  controller.selectCandidate(chineseHenNum);
+  EXPECT_EQ(replacedText.toStdString(), "很 ");
+  EXPECT_EQ(replacedCursor, 2);
 
-  // 按数字 '2' 选择 "号"，应清理预编辑并将 "号" 同步给浮窗和 rawInputSlotText
-  EXPECT_TRUE(controller.handleFloatingKeyPress(Qt::Key_2, QStringLiteral("2")));
-  EXPECT_TRUE(controller.composingPreeditText().isEmpty());
-  EXPECT_TRUE(controller.candidateList().isEmpty());
-  EXPECT_EQ(committedSignalText.toStdString(), "号");
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "号");
+  controller.submitKeystrokes(QStringLiteral("很 hao"), 5);
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很好");
 }
 
 TEST(IpcProtocolTest, All26LettersProduceCandidatesFastUnderRealScale) {

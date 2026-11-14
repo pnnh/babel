@@ -7,40 +7,54 @@ import QtQuick
 // （contracts/qml-cpp-session-interface.md 二/三/四）。
 Rectangle {
     id: settingsPanel
+    property bool embeddedMode: false
+
     color: "#2b2b2b"
     radius: 8
 
-    Column {
+    Flickable {
         anchors.fill: parent
         anchors.margins: 12
-        spacing: 8
+        clip: true
+        contentWidth: width
+        contentHeight: settingsColumn.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
 
-        Row {
+        Column {
+            id: settingsColumn
             width: parent.width
-            Text {
-                text: "模型设置"
-                color: "white"
-                font.pixelSize: 18
-                font.bold: true
-            }
-            Item { width: parent.width - 160; height: 1 }
-            Rectangle {
-                width: 56
-                height: 28
-                radius: 4
-                color: "#444444"
+            spacing: 8
+
+            Row {
+                width: parent.width
                 Text {
-                    anchors.centerIn: parent
-                    text: "返回"
+                    text: "模型设置"
                     color: "white"
-                    font.pixelSize: 13
+                    font.pixelSize: 18
+                    font.bold: true
                 }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: SessionController.closeSettings()
+                Item {
+                    width: Math.max(8, parent.width - (settingsPanel.embeddedMode ? 80 : 140))
+                    height: 1
+                }
+                Rectangle {
+                    visible: !settingsPanel.embeddedMode
+                    width: 56
+                    height: 28
+                    radius: 4
+                    color: "#444444"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "返回"
+                        color: "white"
+                        font.pixelSize: 13
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: SessionController.closeSettings()
+                    }
                 }
             }
-        }
 
         Text {
             width: parent.width
@@ -266,6 +280,7 @@ Rectangle {
             text: "拼音词库数据来源于 iDvel/rime-ice（GPLv3），详见随包 LICENSE-rime-ice.txt / NOTICE-rime-ice.txt"
             color: "#666666"
             font.pixelSize: 11
+        }
         }
     }
 }

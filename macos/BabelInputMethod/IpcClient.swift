@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 按键 IPC 响应结果（包含候选词列表与分页信息）
+/// 按键与预览 IPC 响应结果（包含整句实时预览、AI 生成状态、学习提示与当前词候选列表）
 public struct KeyDownResult: Sendable {
     public let consumed: Bool
     public let action: String
@@ -10,6 +10,9 @@ public struct KeyDownResult: Sendable {
     public let candidates: [String]
     public let pageIndex: Int
     public let totalPages: Int
+    public let previewText: String
+    public let previewState: String
+    public let learningTip: String
 }
 
 /// Unix Domain Socket 低延迟 IPC 客户端
@@ -130,26 +133,37 @@ public final class IpcClient {
     }
 
     public func sendKeyDown(keyCode: Int, characters: String, modifiers: Int) -> KeyDownResult? {
-        guard connectIfNeeded() else {
-            BabelLogger.ipc.error("sendKeyDown aborted: unable to connect to socket \(self.socketPath)")
-            return nil
-        }
-
-        seq += 1
-        let currentSeq = seq
         let payload: [String: Any] = [
             "keyCode": keyCode,
             "characters": characters,
             "modifiers": modifiers,
         ]
+        return sendRequest(type: "KEY_DOWN", payload: payload)
+    }
+
+    public func pollPreview() -> KeyDownResult? {
+        guard isConnected() else {
+            return nil
+        }
+        return sendRequest(type: "POLL_PREVIEW", payload: [:])
+    }
+
+    private func sendRequest(type: String, payload: [String: Any]) -> KeyDownResult? {
+        guard connectIfNeeded() else {
+            BabelLogger.ipc.error("\(type) aborted: unable to connect to socket \(self.socketPath)")
+            return nil
+        }
+
+        seq += 1
+        let currentSeq = seq
         let envelope: [String: Any] = [
             "seq": currentSeq,
-            "type": "KEY_DOWN",
+            "type": type,
             "payload": payload,
         ]
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: envelope) else {
-            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) JSONSerialization failed")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) JSONSerialization failed")
             return nil
         }
 
@@ -160,7 +174,7 @@ public final class IpcClient {
         let writeHeader = Darwin.write(socketFd, &header, 4)
         guard writeHeader == 4 else {
             let err = errno
-            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) writeHeader failed: ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeHeader failed: ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
@@ -170,7 +184,7 @@ public final class IpcClient {
         }
         guard writeBody == jsonData.count else {
             let err = errno
-            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) writeBody failed: ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeBody failed: ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
@@ -181,14 +195,14 @@ public final class IpcClient {
         guard readHeader == 4 else {
             let err = errno
             let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
-            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) readHeader failed after \(elapsedMs)ms: ret=\(readHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) readHeader failed after \(elapsedMs)ms: ret=\(readHeader), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
 
         let respLen = Int(UInt32(bigEndian: respLenBig))
         guard respLen > 0 && respLen <= 1024 * 1024 else {
-            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) invalid respLen=\(respLen)")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) invalid respLen=\(respLen)")
             disconnect()
             return nil
         }
@@ -200,7 +214,7 @@ public final class IpcClient {
             guard n > 0 else {
                 let err = errno
                 let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
-                BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) readBody failed after \(elapsedMs)ms: n=\(n) (\(totalRead)/\(respLen)), errno=\(err) (\(String(cString: strerror(err))))")
+                BabelLogger.ipc.error("\(type) seq=\(currentSeq) readBody failed after \(elapsedMs)ms: n=\(n) (\(totalRead)/\(respLen)), errno=\(err) (\(String(cString: strerror(err))))")
                 disconnect()
                 return nil
             }
@@ -209,7 +223,7 @@ public final class IpcClient {
 
         let endTime = DispatchTime.now()
         let elapsedUs = Double(endTime.uptimeNanoseconds - startTime.uptimeNanoseconds) / 1000.0
-        BabelLogger.ipc.debug("[IPC RTT] seq=\(currentSeq) elapsed=\(elapsedUs)µs")
+        BabelLogger.ipc.debug("[IPC RTT] \(type) seq=\(currentSeq) elapsed=\(elapsedUs)µs")
 
         let respData = Data(buffer)
         guard let obj = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any],
@@ -225,6 +239,9 @@ public final class IpcClient {
         let candidates = (payloadObj["candidates"] as? [String]) ?? []
         let pageIndex = (payloadObj["pageIndex"] as? Int) ?? 0
         let totalPages = (payloadObj["totalPages"] as? Int) ?? 0
+        let previewText = (payloadObj["previewText"] as? String) ?? ""
+        let previewState = (payloadObj["previewState"] as? String) ?? ""
+        let learningTip = (payloadObj["learningTip"] as? String) ?? ""
 
         return KeyDownResult(
             consumed: consumed,
@@ -233,7 +250,10 @@ public final class IpcClient {
             commitText: commitText,
             candidates: candidates,
             pageIndex: pageIndex,
-            totalPages: totalPages
+            totalPages: totalPages,
+            previewText: previewText,
+            previewState: previewState,
+            learningTip: learningTip
         )
     }
 }

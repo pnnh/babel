@@ -42,6 +42,9 @@ class UnixDomainSocketServer : public QObject {
   /// 处理按键事件并更新内部拼音组合状态机（委托给 SessionController）
   KeyDownResponsePayload handleKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
 
+  /// 无状态导出当前整句混合缓冲预览与候选快照（供慢流异步刷新轮询）
+  KeyDownResponsePayload pollPreview() const;
+
   /// 重置当前拼音组合会话（委托给 SessionController）
   void resetSession();
 

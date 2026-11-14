@@ -98,19 +98,19 @@ TEST(FastCorrectorTest, CorrectRemainsBackwardCompatibleViaToDisplayText) {
 TEST(FastCorrectorTest, EnglishWordListInterceptsCommonWordBeforePinyinPipeline) {
   using babel::fastpath::CandidateEntry;
   using babel::fastpath::DictionaryEntry;
-  // 构造一个"巧合碰撞"场景：词库中存在全拼恰为 "want" 前缀更长词条 "wantai"
-  // （模拟 assessment.md 确认的 want→万台 根因），同时词表命中 "want"。即便
-  // Trie 层面本可能命中该碰撞候选，词表拦截应在进入拼音管线之前就已短路。
+  // 007/010 统一混合输入契约：命中英文词表的词格位取消短路拦截，保留英文候选置顶（编号 1），
+  // 同时保留后端拼音候选（供数字键 2–9 手动纠偏）。
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
   entries.push_back({0, "万台", "wantai", "wt", 100.0});
   FastCorrector corrector(entries, EnglishWordList::fromWords({"want"}));
 
-  const auto lattice = corrector.buildLattice(QStringLiteral("want"));
+  const auto lattice = corrector.buildLattice(QStringLiteral("want"), 4);
   ASSERT_EQ(lattice.cells.size(), 1u);
   const auto &cell = lattice.cells.front();
-  ASSERT_EQ(cell.candidates.size(), 1u);
+  ASSERT_GE(cell.candidates.size(), 2u);
   EXPECT_EQ(cell.candidates.front().surfaceForm.toStdString(), std::string("want"));
   EXPECT_EQ(cell.candidates.front().source, CandidateEntry::Source::EnglishWordListPassthrough);
+  EXPECT_EQ(corrector.correct(QStringLiteral("want")).toStdString(), std::string("want"));
 }
 
 TEST(FastCorrectorTest, EnglishWordListLookupIsCaseInsensitive) {
@@ -165,5 +165,65 @@ TEST(FastCorrectorTest, PinyinTrieOverreachMatchIsMarkedAsLatinOriginLengthMisma
   ASSERT_FALSE(cell.candidates.empty());
   EXPECT_EQ(cell.candidates.front().source, CandidateEntry::Source::FullPinyinTrie);
   EXPECT_TRUE(cell.candidates.front().latinOriginLengthMismatch);
+}
+
+TEST(FastCorrectorTest, IsWordBoundaryDelimiterRecognizesPunctuationExceptHyphenAndUnderscore) {
+  EXPECT_TRUE(FastCorrector::isWordBoundaryDelimiter(QChar(' ')));
+  EXPECT_TRUE(FastCorrector::isWordBoundaryDelimiter(QChar(',')));
+  EXPECT_TRUE(FastCorrector::isWordBoundaryDelimiter(QChar(0xFF0C)));  // ，
+  EXPECT_TRUE(FastCorrector::isWordBoundaryDelimiter(QChar(0x3002)));  // 。
+  EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar('-')));
+  EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar('_')));
+  EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar(0xFF3F)));  // ＿
+  EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar('a')));
+}
+
+TEST(FastCorrectorTest, BuildLatticeThreeStateTokenizerRecordsOffsetsAndAnchor) {
+  FastCorrector corrector(babel::fastpath::builtinSeedDictionary(), EnglishWordList::fromWords({"hen"}));
+  const QString input = QStringLiteral("hen, wo");
+  const auto lattice = corrector.buildLattice(input, 3);  // 光标紧贴 ',' 左侧，应优先锚定 "hen"
+
+  ASSERT_EQ(lattice.cells.size(), 3u);
+  EXPECT_EQ(lattice.cells[0].originalToken.toStdString(), "hen");
+  EXPECT_EQ(lattice.cells[0].tokenStart, 0);
+  EXPECT_EQ(lattice.cells[0].tokenEnd, 3);
+  EXPECT_EQ(lattice.cells[1].originalToken.toStdString(), ",");
+  EXPECT_EQ(lattice.cells[1].tokenStart, 3);
+  EXPECT_EQ(lattice.cells[1].tokenEnd, 4);
+  EXPECT_EQ(lattice.cells[2].originalToken.toStdString(), "wo");
+  EXPECT_EQ(lattice.cells[2].tokenStart, 5);
+  EXPECT_EQ(lattice.cells[2].tokenEnd, 7);
+  EXPECT_EQ(lattice.currentTokenIndex, 0);
+
+  // 第 0 个格位 "hen" 同时具备英文置顶与拼音候选 "很"
+  ASSERT_GE(lattice.cells[0].candidates.size(), 2u);
+  EXPECT_EQ(lattice.cells[0].candidates[0].surfaceForm.toStdString(), "hen");
+  bool hasChineseHen = false;
+  for (const auto &c : lattice.cells[0].candidates) {
+    if (c.surfaceForm == QStringLiteral("很")) {
+      hasChineseHen = true;
+      break;
+    }
+  }
+  EXPECT_TRUE(hasChineseHen);
+}
+
+TEST(FastCorrectorTest, PrefixCompletionAndMultiSyllableSynthesisWork) {
+  using babel::fastpath::DictionaryEntry;
+  std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
+  entries.push_back({0, "我", "wo", "w", 200.0});
+  entries.push_back({0, "今天", "jintian", "jt", 180.0});
+  FastCorrector corrector(entries, EnglishWordList::fromWords({"the", "that", "this"}));
+
+  // 光标位于末尾 2 字母 "th" 处应启用英文前缀补全并置顶最高频词 "the"
+  const auto prefixLattice = corrector.buildLattice(QStringLiteral("wo th"), 5);
+  ASSERT_EQ(prefixLattice.cells.size(), 2u);
+  EXPECT_EQ(prefixLattice.currentTokenIndex, 1);
+  EXPECT_EQ(prefixLattice.cells[1].candidates.front().surfaceForm.toStdString(), "the");
+
+  // 无整词精确命中时，长连打拼音 "wojintian" 自动合成多音节词组 "我今天"
+  const auto joinedLattice = corrector.buildLattice(QStringLiteral("wojintian"), 9);
+  ASSERT_EQ(joinedLattice.cells.size(), 1u);
+  EXPECT_EQ(joinedLattice.cells[0].candidates.front().surfaceForm.toStdString(), "我今天");
 }
 

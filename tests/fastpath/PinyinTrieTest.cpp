@@ -126,3 +126,17 @@ TEST(PinyinTrieTest, QueryByFullPinyinExactMatchReportsExactLengthMatchTrue) {
   ASSERT_TRUE(exact.has_value());
   EXPECT_TRUE(*exact);
 }
+
+TEST(PinyinTrieTest, QueryByFullPinyinRespectsCustomMaxOverreachForPrefixPrediction) {
+  PinyinTrie trie;
+  trie.build({
+      {1, "万台", "wantai", "wt", 100.0},
+  });
+  // 默认溢出上限(1)拒绝溢出量 2 的匹配
+  EXPECT_TRUE(trie.queryByFullPinyin("want", 5).empty());
+  // 前缀联想上限(3)允许命中溢出量 <= 3 的词条
+  const auto predicted = trie.queryByFullPinyin("want", 5, PinyinTrie::kMaxPrefixPredictionOverreach);
+  ASSERT_EQ(predicted.size(), 1u);
+  EXPECT_EQ(predicted.front().surfaceForm, "万台");
+  EXPECT_FALSE(predicted.front().exactLengthMatch);
+}

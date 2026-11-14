@@ -755,3 +755,105 @@ TEST(SessionControllerTest, LearningTipVisibleAndTextConsistencyInvariantHoldsAf
   // learningTipText() 非空。
   EXPECT_EQ(controller.learningTipVisible(), !controller.learningTipText().isEmpty());
 }
+
+// ---------------------------------------------------------------------------
+// 010-dock-workbench-hybrid-ime：Dock 主窗口显隐、007 候选选择与工作台确认
+// ---------------------------------------------------------------------------
+
+TEST(SessionControllerTest, WorkbenchMainWindowVisibilityAndActivationRequestWork) {
+  SessionController controller;
+  EXPECT_FALSE(controller.mainWindowVisible());
+
+  int visibleNotifyCount = 0;
+  int activateNotifyCount = 0;
+  QObject::connect(&controller, &SessionController::mainWindowVisibleChanged,
+                   [&visibleNotifyCount]() { ++visibleNotifyCount; });
+  QObject::connect(&controller, &SessionController::mainWindowActivateRequested,
+                   [&activateNotifyCount]() { ++activateNotifyCount; });
+
+  controller.requestShowMainWindow();
+  EXPECT_TRUE(controller.mainWindowVisible());
+  EXPECT_EQ(visibleNotifyCount, 1);
+  EXPECT_EQ(activateNotifyCount, 1);
+
+  // 再次点击 Dock 时窗口保持可见且仅重新发出前置激活信号
+  controller.requestShowMainWindow();
+  EXPECT_TRUE(controller.mainWindowVisible());
+  EXPECT_EQ(visibleNotifyCount, 1);
+  EXPECT_EQ(activateNotifyCount, 2);
+
+  controller.setMainWindowVisible(false);
+  EXPECT_FALSE(controller.mainWindowVisible());
+  EXPECT_EQ(visibleNotifyCount, 2);
+}
+
+TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInHiddenWorkbenchState) {
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"hen"})));
+  controller.setMainWindowVisible(true);
+  ASSERT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
+
+  QString replacedText;
+  int replacedCursor = -1;
+  QObject::connect(&controller, &SessionController::candidateReplacementReady,
+                   [&replacedText, &replacedCursor](const QString &t, int pos) {
+                     replacedText = t;
+                     replacedCursor = pos;
+                   });
+
+  controller.submitKeystrokes(QStringLiteral("hen"), 3);
+  EXPECT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "hen");
+
+  const QVariantList cands = controller.currentCandidates();
+  ASSERT_GE(cands.size(), 2);
+  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("number")).toInt(), 1);
+  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "hen");
+
+  int chineseHenNumber = -1;
+  for (const auto &v : cands) {
+    const auto map = v.toMap();
+    if (map.value(QStringLiteral("text")).toString() == QStringLiteral("很")) {
+      chineseHenNumber = map.value(QStringLiteral("number")).toInt();
+      break;
+    }
+  }
+  ASSERT_GE(chineseHenNumber, 2);
+
+  controller.selectCandidate(chineseHenNumber);
+  EXPECT_EQ(replacedText.toStdString(), "很 ");
+  EXPECT_EQ(replacedCursor, 2);
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很");
+
+  // 紧接着续打下一拼音词，混输管线继续生效
+  controller.submitKeystrokes(QStringLiteral("很 hao"), 5);
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很好");
+}
+
+TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWithoutPaste) {
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today"})));
+  controller.setMainWindowVisible(true);
+
+  std::vector<std::string> log;
+  controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
+  controller.setPasteInjector(std::make_unique<RecordingPasteInjector>(&log, InjectionOutcome::Succeeded));
+
+  controller.submitKeystrokes(QStringLiteral("wo today"), 8);
+  controller.confirmWorkbench();
+
+  // 主窗口保持打开、不触发跨应用模拟粘贴，写入剪贴板与历史区并清空输入草稿
+  EXPECT_TRUE(controller.mainWindowVisible());
+  EXPECT_EQ(controller.workbenchCommittedText().toStdString(), "我today");
+  ASSERT_EQ(controller.workbenchHistory().size(), 1);
+  EXPECT_EQ(controller.workbenchHistory().first().toStdString(), "我today");
+  EXPECT_TRUE(controller.rawInputSlotText().isEmpty());
+  ASSERT_EQ(log.size(), 1u);
+  EXPECT_EQ(log[0], "clipboard:我today");
+
+  controller.clearWorkbenchHistory();
+  EXPECT_TRUE(controller.workbenchCommittedText().isEmpty());
+  EXPECT_TRUE(controller.workbenchHistory().isEmpty());
+}

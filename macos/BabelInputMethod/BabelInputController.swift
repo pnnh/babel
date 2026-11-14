@@ -6,8 +6,63 @@ public class BabelInputController: IMKInputController {
     private let ipcClient = IpcClient()
     private var hasMarkedText: Bool = false
     private weak var lastClient: (IMKTextInput & NSObjectProtocol)?
+    private var lastCursorRect: NSRect = .zero
+    private var previewPollTimer: Timer?
+
+    private func stopPreviewPolling() {
+        previewPollTimer?.invalidate()
+        previewPollTimer = nil
+    }
+
+    private func startOrUpdatePreviewPolling(previewState: String) {
+        let needsPolling = hasMarkedText && (previewState == "Debouncing" || previewState == "Generating")
+        if !needsPolling {
+            stopPreviewPolling()
+            return
+        }
+        if previewPollTimer == nil {
+            previewPollTimer = Timer.scheduledTimer(
+                timeInterval: 0.12,
+                target: self,
+                selector: #selector(handlePreviewPollTimer(_:)),
+                userInfo: nil,
+                repeats: true
+            )
+        }
+    }
+
+    @objc private func handlePreviewPollTimer(_ timer: Timer) {
+        guard hasMarkedText else {
+            stopPreviewPolling()
+            return
+        }
+        guard let polled = ipcClient.pollPreview() else {
+            stopPreviewPolling()
+            return
+        }
+        guard polled.action == "UPDATE_PREEDIT", !polled.markedText.isEmpty else {
+            stopPreviewPolling()
+            return
+        }
+        let cursor = lastCursorRect
+        MainActor.assumeIsolated {
+            CandidatePanel.shared.update(
+                previewText: polled.previewText,
+                previewState: polled.previewState,
+                learningTip: polled.learningTip,
+                candidates: polled.candidates,
+                pageIndex: polled.pageIndex,
+                totalPages: polled.totalPages,
+                cursorRect: cursor
+            )
+        }
+        if polled.previewState != "Debouncing" && polled.previewState != "Generating" {
+            stopPreviewPolling()
+        }
+    }
 
     private func clearClientMarkedText(_ client: (IMKTextInput & NSObjectProtocol)?) {
+        stopPreviewPolling()
         let target = client ?? self.client() ?? lastClient
         guard hasMarkedText, let activeClient = target else {
             hasMarkedText = false
@@ -96,25 +151,32 @@ public class BabelInputController: IMKInputController {
                 hasMarkedText = true
                 BabelLogger.event.debug("Updated markedText: \(result.markedText)")
 
-                if result.candidates.isEmpty {
+                if result.previewText.isEmpty && result.candidates.isEmpty {
                     MainActor.assumeIsolated {
                         CandidatePanel.shared.hide()
                     }
+                    stopPreviewPolling()
                 } else {
                     var lineHeightRect = NSRect.zero
                     _ = activeClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineHeightRect)
+                    lastCursorRect = lineHeightRect
                     MainActor.assumeIsolated {
                         CandidatePanel.shared.update(
+                            previewText: result.previewText,
+                            previewState: result.previewState,
+                            learningTip: result.learningTip,
                             candidates: result.candidates,
                             pageIndex: result.pageIndex,
                             totalPages: result.totalPages,
                             cursorRect: lineHeightRect
                         )
                     }
+                    startOrUpdatePreviewPolling(previewState: result.previewState)
                 }
             }
         } else if result.action == "COMMIT_TEXT" {
             hasMarkedText = false
+            stopPreviewPolling()
             MainActor.assumeIsolated {
                 CandidatePanel.shared.hide()
             }
@@ -137,6 +199,7 @@ public class BabelInputController: IMKInputController {
 
     override public func deactivateServer(_ sender: Any!) {
         BabelLogger.lifecycle.info("deactivateServer called")
+        stopPreviewPolling()
         clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
         MainActor.assumeIsolated {
             CandidatePanel.shared.hide()
@@ -147,6 +210,7 @@ public class BabelInputController: IMKInputController {
 
     override public func commitComposition(_ sender: Any!) {
         BabelLogger.lifecycle.info("commitComposition called")
+        stopPreviewPolling()
         clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
         MainActor.assumeIsolated {
             CandidatePanel.shared.hide()

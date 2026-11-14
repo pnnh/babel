@@ -49,17 +49,21 @@ class FastCorrector {
   /// 的薄封装，对外签名/行为保持向后兼容（data-model.md §1）。
   QString correct(const QString &rawInput) const;
 
-  /// 按空白分词粒度逐 token 构建拼音候选格序列（data-model.md §1，FR-006/FR-007）：
-  /// 每个拼音 token 合并 Trie 全拼命中 ∪ 简拼命中 ∪ 编辑距离回退候选，按
-  /// `rawWeight` 降序排序后截断 Top-K=8（research.md §5.4）再计算 `normalizedWeight`；
-  /// 非拼音 token 保留为透传格位（恒为单候选，`source = Passthrough`）。
-  PinyinLattice buildLattice(const QString &rawInput) const;
+  /// 按 007 三态分词规则（空白、半/全角分隔标点、词字符）逐 token 构建拼音候选格序列，
+  /// 记录每个格位的 UTF-16 偏移 [tokenStart, tokenEnd) 并计算光标锚定的 `currentTokenIndex`。
+  /// 命中英文词表的词格位取消短路拦截，保留最佳英文候选置顶并与全拼/简拼/连打多音节/
+  /// 编辑距离候选合并排序，截断 Top-K=9。`cursorPosition >= 0` 时对当前光标词启用前缀联想。
+  PinyinLattice buildLattice(const QString &rawInput, int cursorPosition = -1) const;
+
+  /// 判断字符是否为词边界分隔符（空白或指定的半角/全角标点，排除 `-`/`_`/`＿`）。
+  static bool isWordBoundaryDelimiter(QChar ch);
 
   /// 针对输入法连续拼音串（如 "wojintian"、"nihao"、"zg"）执行音节切分与多候选检索
   ImeSegmentationResult queryImePinyin(const std::string &rawPinyin, std::size_t maxCandidates = 90) const;
 
  private:
-  PinyinLatticeCell buildLatticeCell(int tokenIndex, const std::string &token) const;
+  PinyinLatticeCell buildLatticeCell(int tokenIndex, const std::string &token,
+                                     bool enablePrefixPrediction = false) const;
   std::vector<CandidateEntry> editDistanceFallbackCandidates(const std::string &token) const;
   double weightedEditDistance(const std::string &a, const std::string &b) const;
 

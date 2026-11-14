@@ -140,9 +140,16 @@ void UnixDomainSocketServer::resetSession() {
 KeyDownResponsePayload UnixDomainSocketServer::handleKeyDown(int keyCode, const std::string &characters,
                                                              int modifiers) {
   if (!m_sessionController) {
-    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0};
+    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
   }
   return m_sessionController->handleImeKeyDown(keyCode, characters, modifiers);
+}
+
+KeyDownResponsePayload UnixDomainSocketServer::pollPreview() const {
+  if (!m_sessionController) {
+    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
+  }
+  return m_sessionController->pollImePreview();
 }
 
 void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessage &msg) {
@@ -172,6 +179,18 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
   if (msg.type == MessageType::Reset) {
     spdlog::debug("[UnixDomainSocketServer] RESET seq={} -> resetSession()", msg.seq);
     resetSession();
+    return;
+  }
+
+  if (msg.type == MessageType::PollPreview) {
+    const KeyDownResponsePayload previewResp = pollPreview();
+    const IpcMessage resp = IpcMessage::makeKeyDownResponse(msg.seq, previewResp, MessageType::PollPreview);
+    const auto frame = resp.serialize();
+    const qint64 written =
+        socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
+    socket->flush();
+    spdlog::debug("[UnixDomainSocketServer] POLL_PREVIEW seq={} -> action={} previewState={} written={}B", msg.seq,
+                  previewResp.action, previewResp.previewState, written);
     return;
   }
 

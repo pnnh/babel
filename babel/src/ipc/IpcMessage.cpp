@@ -13,6 +13,8 @@ std::string messageTypeToString(MessageType type) {
       return "HELLO";
     case MessageType::KeyDown:
       return "KEY_DOWN";
+    case MessageType::PollPreview:
+      return "POLL_PREVIEW";
     case MessageType::Reset:
       return "RESET";
     case MessageType::Commit:
@@ -27,6 +29,7 @@ std::string messageTypeToString(MessageType type) {
 MessageType stringToMessageType(const std::string &str) {
   if (str == "HELLO") return MessageType::Hello;
   if (str == "KEY_DOWN") return MessageType::KeyDown;
+  if (str == "POLL_PREVIEW") return MessageType::PollPreview;
   if (str == "RESET") return MessageType::Reset;
   if (str == "COMMIT") return MessageType::Commit;
   if (str == "HEARTBEAT") return MessageType::Heartbeat;
@@ -85,10 +88,11 @@ std::optional<IpcMessage> IpcMessage::fromJson(const std::string &jsonStr) {
   return msg;
 }
 
-IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePayload &payload) {
+IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePayload &payload,
+                                          MessageType responseType) {
   IpcMessage msg;
   msg.seq = seq;
-  msg.type = MessageType::KeyDown;
+  msg.type = responseType;
 
   QJsonObject obj;
   obj[QStringLiteral("consumed")] = payload.consumed;
@@ -103,6 +107,9 @@ IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePa
   obj[QStringLiteral("candidates")] = candidatesArray;
   obj[QStringLiteral("pageIndex")] = payload.pageIndex;
   obj[QStringLiteral("totalPages")] = payload.totalPages;
+  obj[QStringLiteral("previewText")] = QString::fromStdString(payload.previewText);
+  obj[QStringLiteral("previewState")] = QString::fromStdString(payload.previewState);
+  obj[QStringLiteral("learningTip")] = QString::fromStdString(payload.learningTip);
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;

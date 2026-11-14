@@ -16,6 +16,7 @@ struct CandidateEntry {
     EditDistanceFallback,  ///< 编辑距离近似匹配回退
     Passthrough,         ///< 非拼音 token 原样透传（恒为单候选）
     EnglishWordListPassthrough,  ///< bugfix: english-word-pinyin-misdetection
+    EnglishPrefixTrie,   ///< 英文常用词前缀补全 Trie 命中
                                  ///< —— 命中高频英文常用词表的透传（恒为单候选），
                                  ///< 语义上等价于 Passthrough，单独取值仅供诊断区分
                                  ///< "非拼音透传" 与 "拼音管线前被词表拦截透传"。
@@ -42,8 +43,10 @@ struct CandidateEntry {
 /// （spec FR-006）。
 struct PinyinLatticeCell {
   int tokenIndex = 0;        ///< 格位在原始输入中的序号（从 0 开始）
+  int tokenStart = 0;        ///< 该 token 在原始输入中的起始 UTF-16 偏移（含）
+  int tokenEnd = 0;          ///< 该 token 在原始输入中的结束 UTF-16 偏移（不含）
   QString originalToken;     ///< 用户原始击键产生的该 token 文本
-  /// 按 `rawWeight` 降序排列、已截断至 Top-K=8（research.md §5.4）的候选列表；
+  /// 按 `rawWeight` 降序排列、已截断至 Top-K=9（research.md §5.4）的候选列表；
   /// `originalToken` 非拼音（透传格位）时恒为长度 1 的列表，`source = Passthrough`。
   std::vector<CandidateEntry> candidates;
 
@@ -56,6 +59,7 @@ struct PinyinLatticeCell {
 /// 作为快流处理结果的主要载体。
 struct PinyinLattice {
   std::vector<PinyinLatticeCell> cells;  ///< 按原始输入 token 顺序排列
+  int currentTokenIndex = -1;            ///< 光标当前锚定的词单元下标，-1 表示无有效锚点
   std::chrono::system_clock::time_point builtAt{};  ///< 构建时间
 
   /// 取每个格位 `candidates.front().surfaceForm` 拼接（沿用 001

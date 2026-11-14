@@ -1,17 +1,22 @@
 import Cocoa
 
-/// 原生 AppKit 非激活毛玻璃候选词浮窗（跟随输入光标展示）
+/// 原生 AppKit 非激活双层毛玻璃候选面板（上层：整句预览与学习提示；下层：当前词 1–9 手动纠偏）
 @MainActor
 public final class CandidatePanel {
     public static let shared = CandidatePanel()
 
     private let panel: NSPanel
     private let effectView: NSVisualEffectView
-    private let stackView: NSStackView
+    private let rootStackView: NSStackView
+    private let previewStackView: NSStackView
+    private let previewLabel: NSTextField
+    private let tipLabel: NSTextField
+    private let separatorBox: NSBox
+    private let candidateStackView: NSStackView
 
     private init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 120, height: 34),
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 34),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -33,52 +38,152 @@ public final class CandidatePanel {
         effectView.layer?.masksToBounds = true
         effectView.translatesAutoresizingMaskIntoConstraints = false
 
-        stackView = NSStackView(frame: .zero)
-        stackView.orientation = .horizontal
-        stackView.alignment = .centerY
-        stackView.spacing = 6
-        stackView.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
-        stackView.translatesAutoresizingMaskIntoConstraints = false
+        rootStackView = NSStackView(frame: .zero)
+        rootStackView.orientation = .vertical
+        rootStackView.alignment = .leading
+        rootStackView.spacing = 5
+        rootStackView.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+        rootStackView.translatesAutoresizingMaskIntoConstraints = false
 
-        effectView.addSubview(stackView)
+        previewStackView = NSStackView(frame: .zero)
+        previewStackView.orientation = .vertical
+        previewStackView.alignment = .leading
+        previewStackView.spacing = 2
+        previewStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        previewLabel = NSTextField(wrappingLabelWithString: "")
+        previewLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewLabel.maximumNumberOfLines = 2
+        previewLabel.preferredMaxLayoutWidth = 460
+        previewLabel.lineBreakMode = .byWordWrapping
+
+        tipLabel = NSTextField(wrappingLabelWithString: "")
+        tipLabel.translatesAutoresizingMaskIntoConstraints = false
+        tipLabel.maximumNumberOfLines = 2
+        tipLabel.preferredMaxLayoutWidth = 460
+        tipLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        tipLabel.textColor = NSColor.secondaryLabelColor
+
+        previewStackView.addArrangedSubview(previewLabel)
+        previewStackView.addArrangedSubview(tipLabel)
+
+        separatorBox = NSBox(frame: .zero)
+        separatorBox.boxType = .separator
+        separatorBox.translatesAutoresizingMaskIntoConstraints = false
+
+        candidateStackView = NSStackView(frame: .zero)
+        candidateStackView.orientation = .horizontal
+        candidateStackView.alignment = .centerY
+        candidateStackView.spacing = 6
+        candidateStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        rootStackView.addArrangedSubview(previewStackView)
+        rootStackView.addArrangedSubview(separatorBox)
+        rootStackView.addArrangedSubview(candidateStackView)
+
+        effectView.addSubview(rootStackView)
         NSLayoutConstraint.activate([
-            stackView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: effectView.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
+            rootStackView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
+            rootStackView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
+            rootStackView.topAnchor.constraint(equalTo: effectView.topAnchor),
+            rootStackView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
+            separatorBox.widthAnchor.constraint(equalTo: rootStackView.widthAnchor, constant: -20),
         ])
 
         panel.contentView = effectView
     }
 
-    /// 刷新候选列表与页码并将浮窗锚定到光标屏幕坐标
-    public func update(candidates: [String], pageIndex: Int, totalPages: Int, cursorRect: NSRect) {
-        guard !candidates.isEmpty else {
+    /// 刷新双层面板（上层整句中文预览+学习提示，下层当前词 1–9 候选）并将浮窗锚定到光标屏幕坐标
+    public func update(
+        previewText: String,
+        previewState: String,
+        learningTip: String,
+        candidates: [String],
+        pageIndex: Int,
+        totalPages: Int,
+        cursorRect: NSRect
+    ) {
+        let hasPreview = !previewText.isEmpty
+        let hasCandidates = !candidates.isEmpty
+        guard hasPreview || hasCandidates else {
             hide()
             return
         }
 
-        for arranged in stackView.arrangedSubviews {
-            stackView.removeArrangedSubview(arranged)
+        if hasPreview {
+            let attributed = NSMutableAttributedString(
+                string: previewText,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 14, weight: .medium),
+                    .foregroundColor: NSColor.labelColor,
+                ]
+            )
+            if previewState == "Debouncing" || previewState == "Generating" {
+                attributed.append(
+                    NSAttributedString(
+                        string: " · AI 译写中…",
+                        attributes: [
+                            .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
+                            .foregroundColor: NSColor.secondaryLabelColor,
+                        ]
+                    )
+                )
+            } else if previewState == "Ready" {
+                attributed.append(
+                    NSAttributedString(
+                        string: " · AI",
+                        attributes: [
+                            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                            .foregroundColor: NSColor.controlAccentColor,
+                        ]
+                    )
+                )
+            }
+            previewLabel.attributedStringValue = attributed
+
+            if learningTip.isEmpty {
+                tipLabel.stringValue = ""
+                tipLabel.isHidden = true
+            } else {
+                tipLabel.stringValue = "💡 \(learningTip)"
+                tipLabel.isHidden = false
+            }
+            previewStackView.isHidden = false
+        } else {
+            previewLabel.stringValue = ""
+            tipLabel.stringValue = ""
+            tipLabel.isHidden = true
+            previewStackView.isHidden = true
+        }
+
+        for arranged in candidateStackView.arrangedSubviews {
+            candidateStackView.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
 
-        for (index, word) in candidates.enumerated() {
-            let itemView = makeCandidateItemView(index: index + 1, word: word, isHighlighted: index == 0)
-            stackView.addArrangedSubview(itemView)
+        if hasCandidates {
+            for (index, word) in candidates.enumerated() {
+                let itemView = makeCandidateItemView(index: index + 1, word: word, isHighlighted: index == 0)
+                candidateStackView.addArrangedSubview(itemView)
+            }
+
+            if totalPages > 1 {
+                let pageLabel = NSTextField(labelWithString: "\(pageIndex + 1)/\(totalPages)  - =")
+                pageLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+                pageLabel.textColor = NSColor.secondaryLabelColor
+                candidateStackView.addArrangedSubview(pageLabel)
+            }
+            candidateStackView.isHidden = false
+        } else {
+            candidateStackView.isHidden = true
         }
 
-        if totalPages > 1 {
-            let pageLabel = NSTextField(labelWithString: "\(pageIndex + 1)/\(totalPages)  - =")
-            pageLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            pageLabel.textColor = NSColor.secondaryLabelColor
-            stackView.addArrangedSubview(pageLabel)
-        }
+        separatorBox.isHidden = !(hasPreview && hasCandidates)
 
-        stackView.layoutSubtreeIfNeeded()
+        rootStackView.layoutSubtreeIfNeeded()
         effectView.layoutSubtreeIfNeeded()
         let rawSize = effectView.fittingSize
-        let panelSize = NSSize(width: ceil(max(rawSize.width, 60)), height: ceil(max(rawSize.height, 28)))
+        let panelSize = NSSize(width: ceil(max(rawSize.width, 80)), height: ceil(max(rawSize.height, 30)))
 
         let anchorRect: NSRect
         if cursorRect == .zero || (cursorRect.origin == .zero && cursorRect.size == .zero) {
@@ -93,7 +198,7 @@ public final class CandidatePanel {
         panel.orderFrontRegardless()
 
         BabelLogger.ui.debug(
-            "CandidatePanel updated: count=\(candidates.count) page=\(pageIndex + 1)/\(totalPages) origin=(\(targetOrigin.x),\(targetOrigin.y))"
+            "CandidatePanel updated: previewLen=\(previewText.count) state=\(previewState) cands=\(candidates.count) page=\(pageIndex + 1)/\(totalPages)"
         )
     }
 

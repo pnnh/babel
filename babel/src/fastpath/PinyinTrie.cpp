@@ -13,8 +13,6 @@ namespace {
 /// 与词条全拼仅差 1 个尾随字符"这一相对宽松场景的完成式建议（如用户习惯性少打
 /// 最后一个音节字母的场景），具体数值已用 `FastCorrectorTest.cpp`/
 /// `FastCorrectorRealDictionaryPerformanceTest.cpp` 正例回归验证不影响既有召回。
-/// 全拼前缀查询允许的最大溢出深度
-constexpr std::size_t kMaxFullPinyinPrefixOverreach = 1;
 /// 简拼前缀查询允许的最大溢出深度：设为 1 可避免单字母查询（如 'n'/'w'）遍历数十万节点的整棵多字词子树
 constexpr std::size_t kMaxAbbrevPrefixOverreach = 1;
 }  // namespace
@@ -125,8 +123,9 @@ std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryPrefix(const TrieNode *root,
 }
 
 std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByFullPinyin(const std::string &pinyin,
-                                                                  std::size_t maxResults) const {
-  return queryPrefix(m_fullRoot.get(), pinyin, maxResults, kMaxFullPinyinPrefixOverreach);
+                                                                  std::size_t maxResults,
+                                                                  std::size_t maxOverreach) const {
+  return queryPrefix(m_fullRoot.get(), pinyin, maxResults, maxOverreach);
 }
 
 std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByAbbrev(const std::string &abbrev,

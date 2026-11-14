@@ -34,10 +34,17 @@ class PinyinTrie {
   /// 由词典条目构建索引（覆盖式重建）。
   void build(const std::vector<DictionaryEntry> &entries);
 
+  /// 全拼前缀查询默认允许的最大溢出深度（常规整词精确/近邻检索）
+  static constexpr std::size_t kMaxFullPinyinPrefixOverreach = 1;
+  /// 光标处输入中缀词条（长度 >= 2）的前缀联想最大溢出深度
+  static constexpr std::size_t kMaxPrefixPredictionOverreach = 3;
+
   /// 全拼前缀匹配，按权重降序返回。为遏制"查询串恰为某个更长词条全拼前缀"的无
-  /// 约束前缀溢出匹配（assessment.md 确认的 `want`→万台 根因），内部对匹配到的
-  /// 词条全拼长度相对查询串的溢出量做上限约束（见 .cpp `kMaxFullPinyinPrefixOverreach`）。
-  std::vector<TrieMatch> queryByFullPinyin(const std::string &pinyin, std::size_t maxResults = 5) const;
+  /// 约束前缀溢出匹配（assessment.md 确认的 `want`→万台 根因），默认对匹配到的
+  /// 词条全拼长度相对查询串的溢出量做上限约束（`kMaxFullPinyinPrefixOverreach`）。
+  std::vector<TrieMatch> queryByFullPinyin(
+      const std::string &pinyin, std::size_t maxResults = 5,
+      std::size_t maxOverreach = kMaxFullPinyinPrefixOverreach) const;
 
   /// 简拼前缀匹配，按权重降序返回（限制最大溢出深度以防止单字母遍历数十万条子树）。
   std::vector<TrieMatch> queryByAbbrev(const std::string &abbrev, std::size_t maxResults = 5) const;

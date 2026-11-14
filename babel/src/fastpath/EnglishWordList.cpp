@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <unordered_set>
 
 namespace babel::fastpath {
 
@@ -30,20 +31,109 @@ std::string trim(const std::string &line) {
 
 }  // namespace
 
+void EnglishWordList::buildIndexFromUniqueWords(const std::vector<std::string> &uniqueWords) {
+  m_weights.clear();
+  m_orderedWords.clear();
+  m_nodes.clear();
+
+  if (uniqueWords.empty()) {
+    return;
+  }
+
+  m_nodes.emplace_back();  // root index 0
+  m_weights.reserve(uniqueWords.size());
+  m_orderedWords.reserve(uniqueWords.size());
+
+  const std::size_t totalCount = uniqueWords.size();
+  for (std::size_t idx = 0; idx < totalCount; ++idx) {
+    const std::string &word = uniqueWords[idx];
+    const double weight = static_cast<double>(totalCount - idx);
+    m_weights.emplace(word, weight);
+    m_orderedWords.push_back(PrefixMatch{word, weight});
+
+    int nodeIdx = 0;
+    for (char ch : word) {
+      nodeIdx = getOrCreateChild(nodeIdx, ch);
+      if (m_nodes[nodeIdx].topIndices.size() < kCachedTopLimit) {
+        m_nodes[nodeIdx].topIndices.push_back(idx);
+      }
+    }
+    m_nodes[nodeIdx].isTerminal = true;
+    m_nodes[nodeIdx].wordIndex = idx;
+  }
+}
+
+int EnglishWordList::findChild(int nodeIdx, char ch) const {
+  if (nodeIdx < 0 || static_cast<std::size_t>(nodeIdx) >= m_nodes.size()) {
+    return -1;
+  }
+  const auto &node = m_nodes[nodeIdx];
+  if (ch >= 'a' && ch <= 'z') {
+    return node.asciiChildren[static_cast<std::size_t>(ch - 'a')];
+  }
+  for (const auto &entry : node.extraChildren) {
+    if (entry.first == ch) {
+      return entry.second;
+    }
+  }
+  return -1;
+}
+
+int EnglishWordList::getOrCreateChild(int nodeIdx, char ch) {
+  const int existing = findChild(nodeIdx, ch);
+  if (existing >= 0) {
+    return existing;
+  }
+  const int newIdx = static_cast<int>(m_nodes.size());
+  m_nodes.emplace_back();
+  auto &parent = m_nodes[nodeIdx];
+  if (ch >= 'a' && ch <= 'z') {
+    parent.asciiChildren[static_cast<std::size_t>(ch - 'a')] = newIdx;
+  } else {
+    parent.extraChildren.emplace_back(ch, newIdx);
+  }
+  return newIdx;
+}
+
+void EnglishWordList::collectSubtreeWords(int nodeIdx,
+                                          std::vector<std::size_t> &outIndices) const {
+  if (nodeIdx < 0 || static_cast<std::size_t>(nodeIdx) >= m_nodes.size()) {
+    return;
+  }
+  const auto &node = m_nodes[nodeIdx];
+  if (node.isTerminal) {
+    outIndices.push_back(node.wordIndex);
+  }
+  for (int childIdx : node.asciiChildren) {
+    if (childIdx >= 0) {
+      collectSubtreeWords(childIdx, outIndices);
+    }
+  }
+  for (const auto &entry : node.extraChildren) {
+    collectSubtreeWords(entry.second, outIndices);
+  }
+}
+
 EnglishWordList EnglishWordList::loadFromFile(const std::filesystem::path &path) {
   EnglishWordList result;
   std::ifstream in(path);
   if (!in.is_open()) {
     return result;
   }
+  std::vector<std::string> uniqueWords;
+  std::unordered_set<std::string> seen;
   std::string line;
   while (std::getline(in, line)) {
     const std::string trimmed = trim(line);
     if (trimmed.empty()) {
       continue;
     }
-    result.m_words.insert(toLowerAscii(trimmed));
+    std::string lower = toLowerAscii(trimmed);
+    if (seen.insert(lower).second) {
+      uniqueWords.push_back(std::move(lower));
+    }
   }
+  result.buildIndexFromUniqueWords(uniqueWords);
   return result;
 }
 
@@ -51,18 +141,69 @@ bool EnglishWordList::contains(const std::string &token) const {
   if (token.empty()) {
     return false;
   }
-  return m_words.find(toLowerAscii(token)) != m_words.end();
+  return m_weights.find(toLowerAscii(token)) != m_weights.end();
+}
+
+double EnglishWordList::wordWeight(const std::string &token) const {
+  if (token.empty()) {
+    return 0.0;
+  }
+  const auto it = m_weights.find(toLowerAscii(token));
+  return it != m_weights.end() ? it->second : 0.0;
+}
+
+std::vector<EnglishWordList::PrefixMatch> EnglishWordList::queryByPrefix(
+    const std::string &prefix, std::size_t maxResults) const {
+  if (prefix.empty() || maxResults == 0 || m_nodes.empty()) {
+    return {};
+  }
+  const std::string lowerPrefix = toLowerAscii(prefix);
+  int nodeIdx = 0;
+  for (char ch : lowerPrefix) {
+    nodeIdx = findChild(nodeIdx, ch);
+    if (nodeIdx < 0) {
+      return {};
+    }
+  }
+
+  std::vector<PrefixMatch> results;
+  if (maxResults <= kCachedTopLimit) {
+    const auto &cached = m_nodes[nodeIdx].topIndices;
+    const std::size_t count = std::min(maxResults, cached.size());
+    results.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      results.push_back(m_orderedWords[cached[i]]);
+    }
+    return results;
+  }
+
+  std::vector<std::size_t> allIndices;
+  collectSubtreeWords(nodeIdx, allIndices);
+  std::sort(allIndices.begin(), allIndices.end());
+  const std::size_t count = std::min(maxResults, allIndices.size());
+  results.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    results.push_back(m_orderedWords[allIndices[i]]);
+  }
+  return results;
 }
 
 EnglishWordList EnglishWordList::fromWords(const std::vector<std::string> &words) {
   EnglishWordList result;
+  std::vector<std::string> uniqueWords;
+  uniqueWords.reserve(words.size());
+  std::unordered_set<std::string> seen;
   for (const auto &word : words) {
     const std::string trimmed = trim(word);
     if (trimmed.empty()) {
       continue;
     }
-    result.m_words.insert(toLowerAscii(trimmed));
+    std::string lower = toLowerAscii(trimmed);
+    if (seen.insert(lower).second) {
+      uniqueWords.push_back(std::move(lower));
+    }
   }
+  result.buildIndexFromUniqueWords(uniqueWords);
   return result;
 }
 

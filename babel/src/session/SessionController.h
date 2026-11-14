@@ -87,7 +87,11 @@ class SessionController : public QObject {
   // 重启持久化。
   Q_PROPERTY(
       bool learningTipEnabled READ learningTipEnabled WRITE setLearningTipEnabled NOTIFY learningTipEnabledChanged)
-  // 统一输入法核心状态（Daemon IPC 模式与 Standalone 浮窗模式共用同一状态机与 FastCorrector 管线）
+  // 统一输入法与同屏工作台核心状态（Daemon IPC、主窗口测试台、独立快捷键浮窗共用同一状态机与 FastCorrector 管线）
+  Q_PROPERTY(QVariantList currentCandidates READ currentCandidates NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(bool mainWindowVisible READ mainWindowVisible WRITE setMainWindowVisible NOTIFY mainWindowVisibleChanged)
+  Q_PROPERTY(QString workbenchCommittedText READ workbenchCommittedText NOTIFY workbenchCommittedTextChanged)
+  Q_PROPERTY(QStringList workbenchHistory READ workbenchHistory NOTIFY workbenchCommittedTextChanged)
   Q_PROPERTY(QString composingPreeditText READ composingPreeditText NOTIFY imeCompositionChanged)
   Q_PROPERTY(QStringList candidateList READ candidateList NOTIFY imeCompositionChanged)
   Q_PROPERTY(int candidatePageIndex READ candidatePageIndex NOTIFY imeCompositionChanged)
@@ -166,23 +170,37 @@ class SessionController : public QObject {
 
   std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector() const { return m_fastCorrector; }
 
-  /// 统一处理输入法按键事件（Daemon IPC 模式与 Standalone 浮窗模式共用同一核心状态机）
-  babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
-
   QString composingPreeditText() const;
   QStringList candidateList() const;
   int candidatePageIndex() const;
   int candidateTotalPages() const;
 
+  /// 当前光标锚定词的 1–9 手动纠偏候选列表（供主窗口测试台与快捷键浮窗共用）
+  QVariantList currentCandidates() const;
+
+  bool mainWindowVisible() const { return m_mainWindowVisible; }
+  void setMainWindowVisible(bool visible);
+  QString workbenchCommittedText() const { return m_workbenchCommittedText; }
+  QStringList workbenchHistory() const { return m_workbenchHistory; }
+
+  /// 统一处理输入法按键事件（方案 A 整句混合缓冲模式）
+  babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
+  /// 无状态导出当前 IMKit 整句组合态最新预览与候选快照（供 POLL_PREVIEW 异步刷新）
+  babel::ipc::KeyDownResponsePayload pollImePreview() const;
+
  public slots:
-  /// 每次击键后由 QML 调用（FR-003/FR-004/FR-005）。
-  Q_INVOKABLE void submitKeystrokes(const QString &text);
-  /// 重置当前输入法拼音组合会话
+  /// 每次击键或光标移动后由 QML 调用（cursorPosition < 0 时默认光标位于末尾）。
+  Q_INVOKABLE void submitKeystrokes(const QString &text, int cursorPosition = -1);
+  /// 007 当前词手动纠偏选词：将锚定词替换为编号 `number`（1–9）对应的候选并回传替换后文本与光标
+  Q_INVOKABLE void selectCandidate(int number);
+  /// 响应 Dock 激活请求弹出并前置主窗口
+  Q_INVOKABLE void requestShowMainWindow();
+  /// 左侧内嵌测试台按回车确认：写剪贴板与已确认输出/历史区、清空输入草稿并保持主窗口打开
+  Q_INVOKABLE void confirmWorkbench();
+  /// 清空左侧内嵌测试台的已确认输出与历史记录
+  Q_INVOKABLE void clearWorkbenchHistory();
+  /// 重置当前输入法整句混合缓冲会话
   Q_INVOKABLE void resetImeSession();
-  /// 供 Standalone 浮窗 QML 拦截按键并复用 handleImeKeyDown 核心逻辑
-  Q_INVOKABLE bool handleFloatingKeyPress(int qtKey, const QString &text, int qtModifiers = 0);
-  /// 供 Standalone 浮窗点击候选词选词
-  Q_INVOKABLE void selectFloatingCandidate(int indexInPage);
   /// 回车确认（FR-006/FR-007/FR-008）。
   Q_INVOKABLE void confirm();
   /// Esc 或再次触发热键（FR-006）。
@@ -240,20 +258,29 @@ class SessionController : public QObject {
 
   /// 统一输入法预编辑或候选列表状态变化时发出
   void imeCompositionChanged();
-  /// 独立浮窗模式下输入法选词上屏一段文本时发出，供 QML 同步插入输入槽
-  void imeTextCommitted(const QString &committedText);
+  /// 当前词 1–9 手动纠偏候选列表变化时发出
+  void currentCandidatesChanged();
+  /// `selectCandidate()` 完成后通知 QML 同步更新输入框文本与光标位置
+  void candidateReplacementReady(const QString &newText, int newCursorPosition);
+  /// 主窗口可见性变化或 Dock 激活请求前置时发出
+  void mainWindowVisibleChanged();
+  void mainWindowActivateRequested();
+  /// 内嵌测试台已确认输出或历史记录变更时发出
+  void workbenchCommittedTextChanged();
 
  private:
-  struct ImeSelectedSegment {
-    std::string surfaceForm;
-    std::string consumedPinyin;
+  struct ImeHistoryEntry {
+    std::string textAfter;
+    std::string textBefore;
   };
 
+  void clearImeBuffersOnly();
+  void syncImeComposingPipeline();
   void refreshImeCandidates();
+  std::string resolveCurrentImePreviewText() const;
   int totalImePages() const;
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
   babel::ipc::KeyDownResponsePayload selectImeCandidateInPage(int indexInPage);
-  void applyFloatingCommitText(const std::string &commitText);
 
   void setState(FloatingSessionState next);
   void onSlowPathTriggered(const QString &inputSnapshot);
@@ -317,12 +344,15 @@ class SessionController : public QObject {
   /// 失败通知超过一次。
   bool m_hotkeyFailureNoticeShown = false;
 
-  // 统一输入法组合与候选词分页状态（由 Daemon IPC 与 Standalone 浮窗共享）
+  // 统一输入法整句混合缓冲状态（方案 A：Daemon IPC）与主窗口工作台状态
   std::string m_imeComposingText;
-  std::vector<ImeSelectedSegment> m_imeSelectedSegments;
+  std::vector<ImeHistoryEntry> m_imeHistoryStack;
   std::vector<babel::fastpath::ImeCandidate> m_imeAllCandidates;
-  std::string m_imeFormattedRemainingPreedit;
+  std::size_t m_imeTrailingWordStartByte = 0;
   int m_imeCurrentPage = 0;
+  bool m_mainWindowVisible = false;
+  QString m_workbenchCommittedText;
+  QStringList m_workbenchHistory;
 };
 
 }  // namespace babel::session

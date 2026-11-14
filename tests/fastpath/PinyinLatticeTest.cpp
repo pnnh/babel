@@ -198,3 +198,24 @@ TEST(PinyinLatticeTest, ToDisplayTextDoesNotAppendTraceWhenNoActualSubstitutionH
   EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("xyz"));
 }
 
+TEST(PinyinLatticeTest, TracksTokenOffsetsCursorAnchorAndEnglishPrefixTrieSource) {
+  PinyinLattice lattice;
+  PinyinLatticeCell cell;
+  cell.tokenIndex = 0;
+  cell.tokenStart = 3;
+  cell.tokenEnd = 5;
+  cell.originalToken = QStringLiteral("th");
+  cell.candidates = {
+      makeCandidate(QStringLiteral("the"), 100.0, CandidateEntry::Source::EnglishPrefixTrie),
+      makeCandidate(QStringLiteral("他"), 50.0, CandidateEntry::Source::AbbrevTrie),
+  };
+  lattice.cells = {cell};
+  lattice.currentTokenIndex = 0;
+
+  EXPECT_EQ(lattice.currentTokenIndex, 0);
+  EXPECT_EQ(lattice.cells[0].tokenStart, 3);
+  EXPECT_EQ(lattice.cells[0].tokenEnd, 5);
+  EXPECT_EQ(lattice.cells[0].candidates[0].source, CandidateEntry::Source::EnglishPrefixTrie);
+  EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("the"));
+}
+
