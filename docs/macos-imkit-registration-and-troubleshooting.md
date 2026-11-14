@@ -83,7 +83,7 @@ if (match.length <= 0 && imType == NULL) {
 | 千问输入法 | `com.qianwen.inputmethod.desktopime` | `com.qianwen.inputmethod.desktopime.pinyin` | 是 |
 | 鼠须管 (Rime) | `im.rime.inputmethod.Squirrel` | `im.rime.inputmethod.Squirrel.Hans` | 是 |
 | **Babel (错误旧值)** | `com.babel.inputmethod` | `com.babel.inputmethod.pinyin` | **否（被静默过滤）** |
-| **Babel (修复后)** | `com.babel.inputmethod.Babel` | `com.babel.inputmethod.Babel.pinyin` | **是（成功收录）** |
+| **Babel (现行规范)** | `xyz.huable.inputmethod.babel` | `xyz.huable.inputmethod.babel.pinyin` | **是（成功收录）** |
 
 ---
 
@@ -102,7 +102,8 @@ Babel.app/
     ├── MacOS/
     │   └── Babel                       # 与 CFBundleExecutable 一致
     └── Resources/
-        ├── icon.pdf                    # 16x16 矢量 PDF 菜单栏图标
+        ├── AppIcon.icns                # 多分辨率彩色应用图标（系统设置/Switcher/Dock 一致）
+        ├── icon.pdf                    # 16x16 矢量镂空模板图标（菜单栏/切换器）
         ├── InfoPlist.strings           # 根目录本地化兜底文件
         ├── zh-Hans.lproj/
         │   └── InfoPlist.strings       # 简体中文输入法与输入模式显示名
@@ -115,12 +116,13 @@ Babel.app/
 参考 [Info.plist](file:///Users/Larry/Projects/pnnh/babel/macos/BabelInputMethod/Info.plist)：
 
 1. **Bundle 基础标识**：
-   - `CFBundleIdentifier`：`com.babel.inputmethod.Babel`（必须包含 `.inputmethod.`）
+   - `CFBundleIdentifier`：`xyz.huable.inputmethod.babel`（使用自有域名，且必须包含 `.inputmethod.`）
    - `CFBundleExecutable`：`Babel`（必须与 `Contents/MacOS/` 下可执行文件同名）
+   - `CFBundleIconFile` / `CFBundleIconName`：`AppIcon`（对应 `Resources/AppIcon.icns`）
    - `CFBundlePackageType`：`APPL`
    - `LSBackgroundOnly`：`<true/>`（输入法是无 Dock 图标、由 WindowServer 按需唤醒的后台服务进程，必须设为 `true`）
 2. **IMKit 连接与控制器类**：
-   - `InputMethodConnectionName`：`com.babel.inputmethod.Babel_Connection`（需与代码中 `IMKServer(name:bundleIdentifier:)` 传入的名称严格一致）
+   - `InputMethodConnectionName`：`xyz.huable.inputmethod.babel_Connection`（需与代码中 `IMKServer(name:bundleIdentifier:)` 传入的名称严格一致）
    - `InputMethodServerControllerClass`：`BabelInputController`
    - `InputMethodServerDelegateClass`：`BabelInputController`
    - **Swift 避坑要求**：Swift 类默认带有模块名前缀（如 `Babel.BabelInputController`），因此控制器类定义上方**必须添加 `@objc(BabelInputController)`**（见 [BabelInputController.swift](file:///Users/Larry/Projects/pnnh/babel/macos/BabelInputMethod/BabelInputController.swift#L4-L5)），确保 `NSClassFromString("BabelInputController")` 能正确实例化。
@@ -128,14 +130,14 @@ Babel.app/
    - `tsInputMethodCharacterRepertoireKey`：`["Latn", "Hans"]`
    - `tsInputMethodIconFileKey`：`icon.pdf`
 4. **输入模式字典 `ComponentInputModeDict`**：
-   - `tsInputModeListKey`：以模式 ID（`com.babel.inputmethod.Babel.pinyin`）为 Key 的字典，内部需显式包含：
-     - `TISInputSourceID`：`com.babel.inputmethod.Babel.pinyin`
+   - `tsInputModeListKey`：以模式 ID（`xyz.huable.inputmethod.babel.pinyin`）为 Key 的字典，内部需显式包含：
+     - `TISInputSourceID`：`xyz.huable.inputmethod.babel.pinyin`
      - `tsInputModeDefaultStateKey`：`<true/>`
      - `tsInputModeIsVisibleKey`：`<true/>`
      - `tsInputModePrimaryInScriptKey`：`<true/>`
      - `tsInputModeScriptKey`：`smSimpChinese`
      - `tsInputModeMenuIconFileKey` / `tsInputModePaletteIconFileKey` / `tsInputModeAlternateMenuIconFileKey`：`icon.pdf`
-   - `tsVisibleInputModeOrderedArrayKey`：包含 `com.babel.inputmethod.Babel.pinyin` 的有序数组。
+   - `tsVisibleInputModeOrderedArrayKey`：包含 `xyz.huable.inputmethod.babel.pinyin` 的有序数组。
 
 ### 3.3 本地化名称映射 (`InfoPlist.strings`)
 
@@ -144,7 +146,7 @@ Babel.app/
 ```text
 "CFBundleDisplayName" = "Babel";
 "CFBundleName" = "Babel";
-"com.babel.inputmethod.Babel.pinyin" = "Babel 拼音";
+"xyz.huable.inputmethod.babel.pinyin" = "Babel 拼音";
 ```
 
 注意：**必须保留根目录 `Resources/InfoPlist.strings` 兜底文件**，否则在系统语言与 `.lproj` 不完全匹配时，系统可能读不到 `LocalizedName` 而导致输入源标题为空或被界面过滤。
@@ -163,8 +165,8 @@ static func main() {
 
     let connectionName =
         Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String
-        ?? "com.babel.inputmethod.Babel_Connection"
-    let bundleID = Bundle.main.bundleIdentifier ?? "com.babel.inputmethod.Babel"
+        ?? "xyz.huable.inputmethod.babel_Connection"
+    let bundleID = Bundle.main.bundleIdentifier ?? "xyz.huable.inputmethod.babel"
 
     // 必须在 app.run() 进入主 RunLoop 之前向系统注册 Mach Connection
     server = IMKServer(name: connectionName, bundleIdentifier: bundleID)
@@ -198,7 +200,7 @@ static func main() {
 4. **检索全部已安装输入源（含未启用项）**：
    - 调用 `TISCreateInputSourceList(nil, true)`（注意：**第二个参数 `includeAllInstalled` 必须为 `true`**）。
 5. **两阶段启用与选中 + 刷新菜单栏**：
-   - 先对检索到的所有匹配输入源（包括父级 `TISTypeKeyboardInputMethodBundle` `com.babel.inputmethod.Babel` 与子级 `TISTypeKeyboardInputMode` `com.babel.inputmethod.Babel.pinyin`）调用 `TISEnableInputSource`；
+   - 先对检索到的所有匹配输入源（包括父级 `TISTypeKeyboardInputMethodBundle` `xyz.huable.inputmethod.babel` 与子级 `TISTypeKeyboardInputMode` `xyz.huable.inputmethod.babel.pinyin`）调用 `TISEnableInputSource`；
    - 再对 `kTISPropertyInputSourceIsSelectCapable == true` 的子模式调用 `TISSelectInputSource`；
    - 通过 `open "/Library/Input Methods/Babel.app"` 触发一次会话注册，并重启 `TextInputMenuAgent`、`TextInputSwitcher` 与 `System Settings` 清理进程缓存。
 
@@ -208,13 +210,31 @@ static func main() {
 
 | 编号 | 现象 / 报错 | 根本原因 | 解决方案 |
 | :--- | :--- | :--- | :--- |
-| **1** | `TISRegisterInputSource` 返回 `0`，注销重登后「系统设置」和 TIS 列表仍找不到 Babel | `CFBundleIdentifier` 为 `com.babel.inputmethod`（3 段），不包含 `".inputmethod."`（两边带点），被 `HIToolbox` 的 `TISFileInterrogator` 静默跳过 | 改为 4 段式 `com.babel.inputmethod.Babel`，并同步更新模式 ID 与 `InfoPlist.strings` |
+| **1** | `TISRegisterInputSource` 返回 `0`，注销重登后「系统设置」和 TIS 列表仍找不到 Babel | `CFBundleIdentifier` 为 `com.babel.inputmethod`（3 段），不包含 `".inputmethod."`（两边带点），被 `HIToolbox` 的 `TISFileInterrogator` 静默跳过 | 改为 4 段式自有域名 `xyz.huable.inputmethod.babel`，并同步更新模式 ID 与 `InfoPlist.strings` |
 | **2** | 仅根据 `TISRegisterInputSource` 返回 `0` 误判注册成功 | `TISRegisterInputSource` 在现代 macOS 汇编实现中直接触发缓存重建并无条件 `mov w0, #0; ret` | 必须紧接着调用 `TISCreateInputSourceList(nil, true)` 二次查验是否真正进入 TIS 列表 |
 | **3** | `TISCreateInputSourceList(nil, false)` 查询不到刚安装的输入法 | 第二参数 `includeAllInstalled: false` 仅返回**已启用**输入源，刚安装但未启用的输入法不会返回 | 查验与激活脚本中统一传 `includeAllInstalled: true` |
 | **4** | `sudo` 脚本里通过 `sudo -u $USER swift -` 执行注册报 `/tmp/clang-module-cache/...: Permission denied` | `root` 此前在共享的 `/tmp/clang-module-cache` 创建了模块缓存目录，普通用户无写入权限；且 `sudo` 编译产物会变成 `root` 所有导致后续非 `sudo` 构建 `rm -rf` 失败 | 将注册工具预编译为原生二进制 `build/macos/bin/tis_register`；指定独立 `-module-cache-path build/macos/.cache`；`sudo` 构建结束时用 `chown -R $SUDO_USER` 归还权限 |
 | **5** | `sudo ./macos/build_and_install_imk.sh --install-system` 下 `sudo -u $USER` 偶发无法在当前桌面 GUI 会话同步 TIS | `sudo` 子进程脱离当前登录用户的 Aqua/WindowServer 引导域（Bootstrap Namespace） | 如脚本内未当场识别，直接在当前登录用户的**普通终端**执行 `./build/macos/bin/tis_register "/Library/Input Methods/Babel.app"` |
-| **6** | CMake 构建后 `./build/macos/bin/Babel` 不存在 | macOS 下 `qt_add_executable(Babel MACOSX_BUNDLE ...)` 使用 Xcode 生成器会将主程序输出到 `build/macos/babel/Debug/Babel.app/Contents/MacOS/Babel` | 在 [babel/CMakeLists.txt](file:///Users/Larry/Projects/pnnh/babel/babel/CMakeLists.txt#L108-L117) 添加 `POST_BUILD` 命令自动创建到 `build/macos/bin/Babel` 的软链接 |
+| **6** | CMake 构建后 `./build/macos/bin/Babel` 不存在 | macOS 下 `qt_add_executable(Babel MACOSX_BUNDLE ...)` 使用 Xcode 生成器会将主程序输出到 `build/macos/babel/Debug/Babel.app/Contents/MacOS/Babel` | 在 [babel/CMakeLists.txt](file:///Users/Larry/Projects/pnnh/babel/babel/CMakeLists.txt#L117-L120) 添加 `POST_BUILD` 命令自动创建到 `build/macos/bin/Babel` 的软链接 |
 | **7** | 后端 `UnixDomainSocketServer` 编译期报错缺符号或类型不匹配 | C++ UDS 服务端使用了 `QLocalServer` 和 `std::string` 路径 | 在 [babel/CMakeLists.txt](file:///Users/Larry/Projects/pnnh/babel/babel/CMakeLists.txt#L14) 与 [babel/src/CMakeLists.txt](file:///Users/Larry/Projects/pnnh/babel/babel/src/CMakeLists.txt#L35-L36) 引入 `Qt6::Network`；在 [UnixDomainSocketServer.cpp](file:///Users/Larry/Projects/pnnh/babel/babel/src/ipc/UnixDomainSocketServer.cpp#L55) 使用 `QString::fromStdString` |
+| **8** | 顶部菜单栏与切换器图标 `icon.pdf` 显示为**纯黑小方块** | macOS 菜单栏与输入法切换器将 `icon.pdf` 视为 Template Mask（仅读取 Alpha 通道，忽略 RGB 颜色）。在实心黑底（`alpha=1`）上直接叠加绘制白色文字（`alpha=1`）时，全部像素均为 `alpha=1`，导致被系统渲染成全黑方块 | 使用 [generate_icons.swift](file:///Users/Larry/Projects/pnnh/babel/macos/generate_icons.swift) 将外框圆角矩形与内部字形/星芒合并为复合 `CGPath`，通过 `context.fillPath(using: .evenOdd)` **奇偶规则真正镂空内部 Alpha**；并同步生成统一风格的彩色 `AppIcon.icns` 用于 IMKit 与 Qt Dock 栏 |
+
+### 5.1 如何彻底卸载 / 清理旧版 Bundle ID 残留
+
+当更换 `CFBundleIdentifier`（例如从旧测试 ID `com.babel.inputmethod.*` 迁移至 `xyz.huable.inputmethod.babel`）时，用户的 `com.apple.HIToolbox.plist` 与 LaunchServices 中可能仍缓存旧条目。可执行专用清理脚本 [cleanup_legacy_bundle.sh](file:///Users/Larry/Projects/pnnh/babel/macos/cleanup_legacy_bundle.sh)（[build_and_install_imk.sh](file:///Users/Larry/Projects/pnnh/babel/macos/build_and_install_imk.sh) 安装阶段亦会自动调用）：
+
+```bash
+./macos/cleanup_legacy_bundle.sh
+```
+
+该脚本会自动完成以下 5 件事：
+1. 停止正在运行的 `/Library/Input Methods/Babel.app` 与 `~/Library/Input Methods/Babel.app` 前端进程；
+2. 清理用户目录可能存在的旧副本并调用 `lsregister -u` 注销 LaunchServices 旧记录；
+3. 解析 `~/Library/Preferences/com.apple.HIToolbox.plist`，移除 `AppleEnabledInputSources`、`AppleSelectedInputSources`、`AppleInputSourceHistory` 中的 `com.babel.inputmethod*` 残留条目；
+4. 重启 `cfprefsd` 使偏好变更立即生效；
+5. 重启 `TextInputMenuAgent` 与 `TextInputSwitcher` 刷新系统输入法菜单。
+
+若需手动在代码中通过 Carbon TIS API 禁用旧输入源，可调用 `TISDisableInputSource`（[tis_register.swift](file:///Users/Larry/Projects/pnnh/babel/macos/tis_register.swift) 已内置自动检测与禁用逻辑）。
 
 ---
 
@@ -244,10 +264,10 @@ defaults delete -g AppleTISTraceCacheRebuild
   - 前台启动（推荐开发调试）：`./build/macos/bin/Babel --daemon`
   - 日志文件轮转路径：`~/.local/state/babel/daemon.log`（见 [DaemonLogger.cpp](file:///Users/Larry/Projects/pnnh/babel/babel/src/logging/DaemonLogger.cpp#L22)）
   - UDS 套接字路径：`~/.local/run/babel.sock`（见 [UnixDomainSocketServer.cpp](file:///Users/Larry/Projects/pnnh/babel/babel/src/ipc/UnixDomainSocketServer.cpp#L40) 与 [IpcClient.swift](file:///Users/Larry/Projects/pnnh/babel/macos/BabelInputMethod/IpcClient.swift#L15)）
-- **前端 IMKit 实时日志**（`os.Logger` subsystem 为 `com.babel.inputmethod`，见 [Logger.swift](file:///Users/Larry/Projects/pnnh/babel/macos/BabelInputMethod/Logger.swift#L6)）：
+- **前端 IMKit 实时日志**（`os.Logger` subsystem 为 `xyz.huable.inputmethod.babel`，见 [Logger.swift](file:///Users/Larry/Projects/pnnh/babel/macos/BabelInputMethod/Logger.swift#L6)）：
 
 ```bash
-log stream --predicate 'subsystem == "com.babel.inputmethod"' --level debug
+log stream --predicate 'subsystem == "xyz.huable.inputmethod.babel"' --level debug
 ```
 
 ### 6.3 修改 Swift 前端代码后的免注销热重装命令

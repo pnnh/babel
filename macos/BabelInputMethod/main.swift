@@ -11,8 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.delegate = delegate
 
         let connectionName =
-            Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String ?? "com.babel.inputmethod.Babel_Connection"
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.babel.inputmethod.Babel"
+            Bundle.main.infoDictionary?["InputMethodConnectionName"] as? String ?? "xyz.huable.inputmethod.babel_Connection"
+        let bundleID = Bundle.main.bundleIdentifier ?? "xyz.huable.inputmethod.babel"
 
         BabelLogger.lifecycle.info("Starting IMKServer at main startup: name=\(connectionName) bundleId=\(bundleID)")
         server = IMKServer(name: connectionName, bundleIdentifier: bundleID)

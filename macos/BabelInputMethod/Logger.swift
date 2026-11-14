@@ -3,7 +3,7 @@ import os
 
 /// 统一结构化日志封装（Apple os.Logger）
 public enum BabelLogger {
-    public static let subsystem = "com.babel.inputmethod"
+    public static let subsystem = "xyz.huable.inputmethod.babel"
 
     /// 输入法生命周期（激活、失活、模式切换）
     public static let lifecycle = Logger(subsystem: subsystem, category: "lifecycle")

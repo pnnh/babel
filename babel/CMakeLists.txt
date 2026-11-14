@@ -105,14 +105,26 @@ target_link_libraries(${APP_NAME} PUBLIC babel_core)
 # 完成 Qt 目标配置
 qt_finalize_target(${APP_NAME})
 
-# 为方便在开发与守护进程模式下直接执行，自动创建指向 Bundle 内部二进制的软链接
+# 配置 macOS 应用图标与自有域名 Bundle ID，并创建便捷可执行软链接
 if (APPLE)
+    set(BABEL_APP_ICON_SRC "${CMAKE_SOURCE_DIR}/macos/BabelInputMethod/Resources/AppIcon.icns")
+    set_target_properties(${APP_NAME} PROPERTIES
+        MACOSX_BUNDLE_ICON_FILE "AppIcon"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "xyz.huable.babel"
+        MACOSX_BUNDLE_BUNDLE_NAME "Babel"
+    )
     add_custom_command(TARGET ${APP_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Resources"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${BABEL_APP_ICON_SRC}"
+            "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Resources/AppIcon.icns"
+        COMMAND /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
+        COMMAND /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
         COMMAND ${CMAKE_COMMAND} -E create_symlink
             "$<TARGET_FILE:${APP_NAME}>"
             "${CMAKE_BINARY_DIR}/bin/Babel"
-        COMMENT "Creating symlink for Babel executable in bin/ directory"
+        COMMENT "Configuring macOS AppIcon.icns and creating symlink for Babel executable in bin/ directory"
     )
 endif ()
 

@@ -26,19 +26,34 @@ Thread.sleep(forTimeInterval: 0.3)
 print("==> 3. 检索系统输入源 (includeAllInstalled: true)...")
 if let list = TISCreateInputSourceList(nil, true)?.takeRetainedValue() as? [TISInputSource] {
     var foundSources: [TISInputSource] = []
+    var legacySources: [TISInputSource] = []
     var sampleSource: TISInputSource?
 
     for s in list {
-        if let idPtr = TISGetInputSourceProperty(s, kTISPropertyInputSourceID) {
-            let id = Unmanaged<CFString>.fromOpaque(idPtr).takeUnretainedValue() as String
-            if id.contains("babel") || id.contains("Babel") {
-                foundSources.append(s)
-                let namePtr = TISGetInputSourceProperty(s, kTISPropertyLocalizedName)
-                let name = namePtr != nil ? Unmanaged<CFString>.fromOpaque(namePtr!).takeUnretainedValue() as String : "nil"
-                print("    ✓ 成功发现 Babel 输入源: ID=\(id), Name=\(name)")
-            } else if id == "com.bytedance.inputmethod.doubaoime.pinyin" {
-                sampleSource = s
-            }
+        let idPtr = TISGetInputSourceProperty(s, kTISPropertyInputSourceID)
+        let id = idPtr != nil ? Unmanaged<CFString>.fromOpaque(idPtr!).takeUnretainedValue() as String : ""
+        let bidPtr = TISGetInputSourceProperty(s, kTISPropertyBundleID)
+        let bid = bidPtr != nil ? Unmanaged<CFString>.fromOpaque(bidPtr!).takeUnretainedValue() as String : ""
+
+        if id.hasPrefix("com.babel.inputmethod") || bid.hasPrefix("com.babel.inputmethod") {
+            legacySources.append(s)
+        } else if id.hasPrefix("xyz.huable.inputmethod.babel") || bid == "xyz.huable.inputmethod.babel" {
+            foundSources.append(s)
+            let namePtr = TISGetInputSourceProperty(s, kTISPropertyLocalizedName)
+            let name = namePtr != nil ? Unmanaged<CFString>.fromOpaque(namePtr!).takeUnretainedValue() as String : "nil"
+            print("    ✓ 成功发现 Babel 输入源: ID=\(id), BundleID=\(bid), Name=\(name)")
+        } else if id == "com.bytedance.inputmethod.doubaoime.pinyin" {
+            sampleSource = s
+        }
+    }
+
+    if !legacySources.isEmpty {
+        print("==> 3.1 检测到旧版 com.babel.inputmethod 残留输入源 (\(legacySources.count) 项)，正在禁用...")
+        for oldSource in legacySources {
+            let idPtr = TISGetInputSourceProperty(oldSource, kTISPropertyInputSourceID)
+            let id = idPtr != nil ? Unmanaged<CFString>.fromOpaque(idPtr!).takeUnretainedValue() as String : "unknown"
+            let disStatus = TISDisableInputSource(oldSource)
+            print("    - 已禁用旧输入源 \(id) (status=\(disStatus))")
         }
     }
 
@@ -88,7 +103,7 @@ if let list = TISCreateInputSourceList(nil, true)?.takeRetainedValue() as? [TISI
     } else {
         print("    ℹ 系统 TIS 列表未收录 Babel。正在按 BundleID 查询...")
         let qProps: [CFString: Any] = [
-            kTISPropertyBundleID: "com.babel.inputmethod.Babel"
+            kTISPropertyBundleID: "xyz.huable.inputmethod.babel"
         ]
         if let bList = TISCreateInputSourceList(qProps as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource], !bList.isEmpty {
             print("    ✓ 按 BundleID 找到了 \(bList.count) 个输入源！")

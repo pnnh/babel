@@ -5,7 +5,9 @@
 #include <spdlog/spdlog.h>
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QFile>
+#include <QIcon>
 #include <QTimer>
 
 #include <filesystem>
@@ -120,6 +122,16 @@ int main(int argc, char *argv[]) {
 
   QApplication app(argc, argv);
   app.setApplicationDisplayName(QStringLiteral("Babel"));
+  app.setOrganizationDomain(QStringLiteral("huable.xyz"));
+  app.setOrganizationName(QStringLiteral("Huable"));
+
+#if defined(__APPLE__)
+  // 统一设置 Dock / 窗口图标为 AppIcon.icns（优先读取 App Bundle 内部 Resources）
+  const QString bundleIconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/AppIcon.icns");
+  if (QFile::exists(bundleIconPath)) {
+    app.setWindowIcon(QIcon(bundleIconPath));
+  }
+#endif
 
   deployBundledDictionariesIfNeeded();
   deployBundledCommonEnglishWordsIfNeeded();

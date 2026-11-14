@@ -15,29 +15,19 @@ RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$CACHE_DIR"
 
-echo "==> 确保 icon.pdf 图标资源已就绪..."
-if [[ ! -f "${SCRIPT_DIR}/BabelInputMethod/Resources/icon.pdf" ]]; then
-    swift -module-cache-path "$CACHE_DIR" - << 'EOF'
-import Cocoa
-let size = CGSize(width: 16, height: 16)
-let pdfData = NSMutableData()
-guard let consumer = CGDataConsumer(data: pdfData as CFMutableData),
-      let context = CGContext(consumer: consumer, mediaBox: &CGRect(origin: .zero, size: size), nil) else { exit(1) }
-var box = CGRect(origin: .zero, size: size)
-context.beginPage(mediaBox: &box)
-let path = CGPath(roundedRect: CGRect(x: 1, y: 1, width: 14, height: 14), cornerWidth: 3, cornerHeight: 3, transform: nil)
-context.setFillColor(CGColor(red: 0.15, green: 0.15, blue: 0.15, alpha: 1.0))
-context.addPath(path)
-context.fillPath()
-let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 10, nil)
-let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
-let line = CTLineCreateWithAttributedString(NSAttributedString(string: "B", attributes: attr))
-context.textPosition = CGPoint(x: 4.5, y: 4)
-CTLineDraw(line, context)
-context.endPage()
-context.closePDF()
-pdfData.write(toFile: "macos/BabelInputMethod/Resources/icon.pdf", atomically: true)
-EOF
+echo "==> 生成矢量状态栏图标 (icon.pdf) 与应用图标 (AppIcon.icns)..."
+swift -module-cache-path "$CACHE_DIR" "${SCRIPT_DIR}/generate_icons.swift" "${SCRIPT_DIR}/BabelInputMethod/Resources"
+
+# 若已构建 Qt C++ 守护进程/独立应用 Bundle，同步更新其 Dock 图标与 Bundle ID
+QT_DEBUG_APP="${PROJECT_ROOT}/build/macos/babel/Debug/Babel.app"
+if [[ -d "${QT_DEBUG_APP}/Contents" ]]; then
+    mkdir -p "${QT_DEBUG_APP}/Contents/Resources"
+    cp "${SCRIPT_DIR}/BabelInputMethod/Resources/AppIcon.icns" "${QT_DEBUG_APP}/Contents/Resources/AppIcon.icns"
+    if [[ -f "${QT_DEBUG_APP}/Contents/Info.plist" ]]; then
+        /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "${QT_DEBUG_APP}/Contents/Info.plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "${QT_DEBUG_APP}/Contents/Info.plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier xyz.huable.babel" "${QT_DEBUG_APP}/Contents/Info.plist" 2>/dev/null || true
+    fi
 fi
 
 echo "==> 编译 Babel 前端输入法 (Swift 6)..."
@@ -89,6 +79,7 @@ if [[ "${1:-}" == "--install" || "${1:-}" == "--install-system" ]]; then
     fi
 
     echo "==> 目标安装目录: ${TARGET_DIR}/${APP_NAME}"
+    bash "${SCRIPT_DIR}/cleanup_legacy_bundle.sh"
     mkdir -p "$TARGET_DIR"
     rm -rf "${TARGET_DIR}/${APP_NAME}"
     cp -R "${APP_BUNDLE}" "${TARGET_DIR}/"

@@ -6,8 +6,12 @@
 	<string>zh-Hans</string>
 	<key>CFBundleExecutable</key>
 	<string>Babel</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.babel.inputmethod.Babel</string>
+	<string>xyz.huable.inputmethod.babel</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -37,7 +41,7 @@
 	<key>TICapsLockLanguageSwitchCapable</key>
 	<true/>
 	<key>InputMethodConnectionName</key>
-	<string>com.babel.inputmethod.Babel_Connection</string>
+	<string>xyz.huable.inputmethod.babel_Connection</string>
 	<key>InputMethodServerControllerClass</key>
 	<string>BabelInputController</string>
 	<key>InputMethodServerDelegateClass</key>
@@ -53,10 +57,10 @@
 	<dict>
 		<key>tsInputModeListKey</key>
 		<dict>
-			<key>com.babel.inputmethod.Babel.pinyin</key>
+			<key>xyz.huable.inputmethod.babel.pinyin</key>
 			<dict>
 				<key>TISInputSourceID</key>
-				<string>com.babel.inputmethod.Babel.pinyin</string>
+				<string>xyz.huable.inputmethod.babel.pinyin</string>
 				<key>tsInputModeDefaultStateKey</key>
 				<true/>
 				<key>tsInputModeIsVisibleKey</key>
@@ -79,7 +83,7 @@
 		</dict>
 		<key>tsVisibleInputModeOrderedArrayKey</key>
 		<array>
-			<string>com.babel.inputmethod.Babel.pinyin</string>
+			<string>xyz.huable.inputmethod.babel.pinyin</string>
 		</array>
 	</dict>
 	<key>NSPrincipalClass</key>
