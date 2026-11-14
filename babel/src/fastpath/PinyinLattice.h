@@ -76,8 +76,15 @@ struct PinyinLattice {
   QString toDisplayText() const;
 
   /// 按 `contracts/llm-prompt-annotation-contract.md` 的
-  /// `⟦token:候选1 权重1|候选2 权重2|...⟧` 格式渲染，仅对 `isAmbiguous()==true` 的
-  /// 格位输出标注，供 `LlmEngine::generate()` 新输入内容使用（FR-007）。
+  /// `⟦token:候选1 权重1|候选2 权重2|...⟧` 格式渲染，仅对筛选后仍保留多候选或
+  /// `isRiskyLatinCollapse` 的格位输出标注，供 `LlmEngine::generate()` 新输入
+  /// 内容使用（FR-007）。
+  ///
+  /// 慢流降噪裁剪：单格位最多保留前 3 个高置信候选（若存在精确拼音匹配则过滤
+  /// 词尾前缀联想产生的不等长派生候选，同时剔除绝对权重 < 0.05 或低于主候选
+  /// 40% 的尾部低置信同音噪声，并保留置顶精确英文词条）；若裁剪后仅剩 1 个
+  /// 有效候选且非高风险坍缩，则直接输出纯文本以降低小模型幻觉（不影响 UI 候
+  /// 选栏展示的 `cell.candidates` 完整列表）。
   ///
   /// bugfix: english-word-pinyin-misdetection 候选方向 4（纵深防御）—— 额外对
   /// "无歧义但 `latinOriginLengthMismatch==true`"的单候选格位同样按该标注格式

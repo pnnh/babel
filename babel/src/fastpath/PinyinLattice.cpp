@@ -1,8 +1,68 @@
 #include "babel/src/fastpath/PinyinLattice.h"
 
+#include <algorithm>
+#include <cstddef>
+
 namespace babel::fastpath {
 
 namespace {
+
+constexpr std::size_t kMaxAnnotatedCandidates = 3;
+constexpr double kMinAnnotatedCandidateWeight = 0.05;
+constexpr double kMinRelativeWeightRatio = 0.40;
+
+bool isPinyinCandidateSource(CandidateEntry::Source source) {
+  return source == CandidateEntry::Source::FullPinyinTrie || source == CandidateEntry::Source::AbbrevTrie ||
+         source == CandidateEntry::Source::EditDistanceFallback;
+}
+
+/// 慢流提示词候选筛选：仅用于 `toAnnotatedPromptText()` 降噪，不改动 `cell.candidates`。
+/// 若当前格位已存在精确长度匹配的拼音候选，则跳过词尾前缀联想产生的不等长派生候选；
+/// 保留置顶精确英文词条及权重达标的高置信候选（最多 3 项），避免尾部低权重同音字
+/// 及多余后缀候选诱导小参数模型产生理解偏差或幻觉。
+std::vector<const CandidateEntry *> selectAnnotatedCandidates(const PinyinLatticeCell &cell) {
+  std::vector<const CandidateEntry *> selected;
+  if (cell.candidates.empty()) {
+    return selected;
+  }
+  bool hasExactPinyinMatch = false;
+  for (const auto &c : cell.candidates) {
+    if (!c.latinOriginLengthMismatch && isPinyinCandidateSource(c.source)) {
+      hasExactPinyinMatch = true;
+      break;
+    }
+  }
+
+  double maxWeight = 0.0;
+  for (const auto &c : cell.candidates) {
+    if (hasExactPinyinMatch && c.latinOriginLengthMismatch) {
+      continue;
+    }
+    if (c.normalizedWeight > maxWeight) {
+      maxWeight = c.normalizedWeight;
+    }
+  }
+  const double minEffectiveWeight =
+      (maxWeight > 0.0) ? std::max(kMinAnnotatedCandidateWeight, maxWeight * kMinRelativeWeightRatio) : 0.0;
+
+  for (std::size_t i = 0; i < cell.candidates.size() && selected.size() < kMaxAnnotatedCandidates; ++i) {
+    const auto &c = cell.candidates[i];
+    if (hasExactPinyinMatch && c.latinOriginLengthMismatch) {
+      continue;
+    }
+    const bool isPinnedExactEnglish =
+        (i == 0 && (c.source == CandidateEntry::Source::EnglishWordListPassthrough ||
+                    c.source == CandidateEntry::Source::Passthrough));
+    const bool passesWeight = (maxWeight <= 0.0) || (c.normalizedWeight >= minEffectiveWeight);
+    if (isPinnedExactEnglish || passesWeight) {
+      selected.push_back(&c);
+    }
+  }
+  if (selected.empty()) {
+    selected.push_back(&cell.candidates.front());
+  }
+  return selected;
+}
 
 bool looksLikeLatin(const QString &token) {
   if (token.isEmpty()) {
@@ -64,27 +124,26 @@ QString PinyinLattice::toAnnotatedPromptText() const {
     if (cell.candidates.empty()) {
       continue;
     }
-    if (!cell.isAmbiguous() && !isRiskyLatinCollapse(cell)) {
-      result += cell.candidates.front().surfaceForm;
+    const auto selected = selectAnnotatedCandidates(cell);
+    if (selected.size() <= 1 && !isRiskyLatinCollapse(cell)) {
+      result += selected.front()->surfaceForm;
       continue;
     }
     // contracts/llm-prompt-annotation-contract.md：
     // ⟦原始token:候选1 权重1|候选2 权重2|...|候选N 权重N⟧。
-    // 原本仅对歧义格位（candidates.size()>=2）输出；bugfix:
-    // english-word-pinyin-misdetection 候选方向 4 额外对"无歧义但高风险坍缩"
-    // 的单候选格位（`isRiskyLatinCollapse()`）同样输出该标注（候选列表长度为
-    // 1），确保慢流 LLM 不会完全看不到原始击键内容。
+    // 对筛选后仍保留多候选或高风险单候选坍缩（`isRiskyLatinCollapse()`）的格位
+    // 输出精简后的候选标注，供慢流结合上下文消歧。
     result += QChar(0x27E6);  // ⟦
     result += cell.originalToken;
     result += QLatin1Char(':');
-    for (std::size_t i = 0; i < cell.candidates.size(); ++i) {
+    for (std::size_t i = 0; i < selected.size(); ++i) {
       if (i > 0) {
         result += QLatin1Char('|');
       }
-      const auto &candidate = cell.candidates[i];
-      result += candidate.surfaceForm;
+      const auto *candidate = selected[i];
+      result += candidate->surfaceForm;
       result += QLatin1Char(' ');
-      result += QString::asprintf("%.2f", candidate.normalizedWeight);
+      result += QString::asprintf("%.2f", candidate->normalizedWeight);
     }
     result += QChar(0x27E7);  // ⟧
   }

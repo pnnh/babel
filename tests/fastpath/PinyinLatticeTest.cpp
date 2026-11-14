@@ -94,8 +94,8 @@ TEST(PinyinLatticeTest, ToAnnotatedPromptTextOnlyAnnotatesAmbiguousCells) {
   chi1.normalizedWeight = 0.42;
   CandidateEntry chi2 = makeCandidate(QStringLiteral("持"), 35.0);
   chi2.normalizedWeight = 0.35;
-  CandidateEntry chi3 = makeCandidate(QStringLiteral("迟"), 15.0);
-  chi3.normalizedWeight = 0.15;
+  CandidateEntry chi3 = makeCandidate(QStringLiteral("迟"), 20.0);
+  chi3.normalizedWeight = 0.20;
   cell1.candidates = {chi1, chi2, chi3};
 
   PinyinLatticeCell cell2;
@@ -105,7 +105,7 @@ TEST(PinyinLatticeTest, ToAnnotatedPromptTextOnlyAnnotatesAmbiguousCells) {
   lattice.cells = {cell0, cell1, cell2};
 
   const QString annotated = lattice.toAnnotatedPromptText();
-  EXPECT_EQ(annotated.toStdString(), std::string("我⟦chi:吃 0.42|持 0.35|迟 0.15⟧了"));
+  EXPECT_EQ(annotated.toStdString(), std::string("我⟦chi:吃 0.42|持 0.35|迟 0.20⟧了"));
 }
 
 TEST(PinyinLatticeTest, CandidatesTruncatedToTopKEightByRawWeightDescending) {
@@ -217,5 +217,78 @@ TEST(PinyinLatticeTest, TracksTokenOffsetsCursorAnchorAndEnglishPrefixTrieSource
   EXPECT_EQ(lattice.cells[0].tokenEnd, 5);
   EXPECT_EQ(lattice.cells[0].candidates[0].source, CandidateEntry::Source::EnglishPrefixTrie);
   EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("the"));
+}
+
+TEST(PinyinLatticeTest, ToAnnotatedPromptTextPrunesLowWeightNoiseAndCollapsesDominantCell) {
+  PinyinLattice lattice;
+
+  // 1) 主导格位 "wo"：次选 0.01 远低于阈值，裁剪后仅剩 1 项 "我"，退化为纯文本不再加 ⟦⟧
+  PinyinLatticeCell wo;
+  wo.originalToken = QStringLiteral("wo");
+  CandidateEntry wo0 = makeCandidate(QStringLiteral("我"), 98.0);
+  wo0.normalizedWeight = 0.98;
+  CandidateEntry wo1 = makeCandidate(QStringLiteral("握"), 1.0);
+  wo1.normalizedWeight = 0.01;
+  CandidateEntry wo2 = makeCandidate(QStringLiteral("窝"), 0.0);
+  wo2.normalizedWeight = 0.00;
+  wo.candidates = {wo0, wo1, wo2};
+
+  // 2) 精确英文无歧义透传 "today"
+  PinyinLatticeCell today;
+  today.originalToken = QStringLiteral("today");
+  CandidateEntry today0 = makeCandidate(QStringLiteral("today"), 1.0, CandidateEntry::Source::EnglishWordListPassthrough);
+  today0.normalizedWeight = 1.0;
+  today.candidates = {today0};
+
+  // 3) 主导优势中文格位 "bushi"：次选 0.19 < 0.53 * 0.40 (0.212)，裁剪后坍缩为纯文本 "不是"
+  PinyinLatticeCell bushi;
+  bushi.originalToken = QStringLiteral("bushi");
+  CandidateEntry b0 = makeCandidate(QStringLiteral("不是"), 53.0);
+  b0.normalizedWeight = 0.53;
+  CandidateEntry b1 = makeCandidate(QStringLiteral("不适"), 19.0);
+  b1.normalizedWeight = 0.19;
+  CandidateEntry b2 = makeCandidate(QStringLiteral("不时"), 14.0);
+  b2.normalizedWeight = 0.14;
+  CandidateEntry b3 = makeCandidate(QStringLiteral("不实"), 5.0);
+  b3.normalizedWeight = 0.05;
+  CandidateEntry b4 = makeCandidate(QStringLiteral("捕食"), 4.0);
+  b4.normalizedWeight = 0.04;
+  bushi.candidates = {b0, b1, b2, b3, b4};
+
+  // 4) 置顶精确英文 + 主导中文 + 尾部低权重同音噪声 "hen"：保留 hen 与 很，淘汰 狠/恨/和你
+  PinyinLatticeCell hen;
+  hen.originalToken = QStringLiteral("hen");
+  CandidateEntry h0 = makeCandidate(QStringLiteral("hen"), 1.0, CandidateEntry::Source::EnglishWordListPassthrough);
+  h0.normalizedWeight = 0.01;
+  CandidateEntry h1 = makeCandidate(QStringLiteral("很"), 69.0);
+  h1.normalizedWeight = 0.69;
+  CandidateEntry h2 = makeCandidate(QStringLiteral("狠"), 7.0);
+  h2.normalizedWeight = 0.07;
+  CandidateEntry h3 = makeCandidate(QStringLiteral("恨"), 6.0);
+  h3.normalizedWeight = 0.06;
+  CandidateEntry h4 = makeCandidate(QStringLiteral("和你"), 5.0);
+  h4.normalizedWeight = 0.05;
+  hen.candidates = {h0, h1, h2, h3, h4};
+
+  // 5) 精确中文 + 词尾前缀联想不等长候选 "gaoxing"：过滤 latinOriginLengthMismatch 派生词（如高权重 "高兴的"），退化输出 "高兴"
+  PinyinLatticeCell gaoxing;
+  gaoxing.originalToken = QStringLiteral("gaoxing");
+  CandidateEntry g0 = makeCandidate(QStringLiteral("高兴"), 59.0);
+  g0.normalizedWeight = 0.59;
+  CandidateEntry g1 = makeCandidate(QStringLiteral("高兴的"), 30.0);
+  g1.normalizedWeight = 0.30;
+  g1.latinOriginLengthMismatch = true;
+  CandidateEntry g2 = makeCandidate(QStringLiteral("高新"), 5.0);
+  g2.normalizedWeight = 0.05;
+  gaoxing.candidates = {g0, g1, g2};
+
+  lattice.cells = {wo, today, bushi, hen, gaoxing};
+
+  const QString annotated = lattice.toAnnotatedPromptText();
+  EXPECT_EQ(annotated.toStdString(),
+            std::string("我today不是⟦hen:hen 0.01|很 0.69⟧高兴"));
+  EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("我today不是hen高兴"));
+  // UI 候选栏依赖的完整 cell.candidates 列表未受裁剪影响
+  EXPECT_EQ(lattice.cells[3].candidates.size(), 5u);
 }
 

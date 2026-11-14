@@ -8,6 +8,7 @@
 #if BABEL_HAVE_LLAMA_CPP
 #include <llama.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -333,10 +334,11 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
       "你是一个把中英文混杂的草稿整理为标准、通顺中文表达的助手。"
       "只输出改写后的标准中文句子，不要添加任何解释或前后缀。"
       "输入文本中可能包含形如 \xe2\x9f\xa6原始拼音:候选1 权重1|候选2 权重2|...\xe2\x9f\xa7"
-      "（使用 ⟦ ⟧ 包裹、| 分隔）的标注片段，表示同一位置存在多个候选汉字及其可信度数值"
-      "（数值越大越可信）；这是因为该拼音存在同音字歧义，你必须结合上下文从候选中选择"
-      "语义最合适的一项（不要求必须选择可信度最高者）；最终输出的句子中绝对不能包含"
-      "⟦、⟧、| 等标注符号本身，只能是选定后的纯中文文字。";
+      "（使用 ⟦ ⟧ 包裹、| 分隔）的标注片段，每个 ⟦ ⟧ 仅代表原句中的同一个词位存在同音候选及其可信度数值"
+      "（数值越大越可信）。对每个 ⟦ ⟧ 词位，你只能结合上下文从中单选最合适的一项替换该位置，其余未选中的候选词必须直接丢弃；"
+      "严禁把同一个 ⟦ ⟧ 内的多个候选词同时拼入句子，严禁根据未选中的候选词续写、扩写或编造原输入中不存在的分句与语义。"
+      "最终输出的句子必须与原输入语义严格一一对应，且绝对不能包含 ⟦、⟧、| 等标注符号本身，只能是选定后的纯中文文字。"
+      "例如输入“我today\xe2\x9f\xa6" "bushi:不是 0.53|不适 0.19\xe2\x9f\xa7\xe2\x9f\xa6" "hen:hen 0.01|很 0.69\xe2\x9f\xa7高兴”时，标准中文译写结果应为“我今天不是很高兴”。";
 
   // 005-learning-tip-generation（T003，data-model.md 二.1/二.2，contracts/llm-
   // engine-learning-tip-contract.md 二.2）：仅在 includeLearningTip == true 时
@@ -359,6 +361,10 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
   const std::string prompt = std::string("<|im_start|>system\n") + effectiveSystemPrompt + "<|im_end|>\n" +
                               "<|im_start|>user\n" + normalizedInput.toStdString() + "<|im_end|>\n" +
                               "<|im_start|>assistant\n";
+
+  const auto genStart = std::chrono::steady_clock::now();
+  spdlog::info("[SlowPath] Generate start (speculative={}, learningTip={}): input='{}'", m_draftModelAvailable,
+               includeLearningTip, normalizedInput.toStdString());
 
   const llama_vocab *vocab = llama_model_get_vocab(m_model);
   std::vector<llama_token> tokens(prompt.size() + 16);
@@ -478,6 +484,9 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
     }
     llama_sampler_free(temp);
     llama_sampler_free(dist);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - genStart).count();
+    spdlog::info("[SlowPath] Generate done ({}ms, speculative=false): output='{}'", elapsedMs, result);
     return QString::fromStdString(result);
   }
 
@@ -778,6 +787,9 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
   llama_sampler_free(draftDist);
   llama_sampler_free(targetTemp);
   llama_sampler_free(targetDist);
+  const auto elapsedMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - genStart).count();
+  spdlog::info("[SlowPath] Generate done ({}ms, speculative=true): output='{}'", elapsedMs, result);
   return QString::fromStdString(result);
 #else
   Q_UNUSED(normalizedInput);

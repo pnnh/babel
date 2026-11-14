@@ -11,7 +11,8 @@ namespace babel::logging {
 
 void DaemonLogger::initialize(const std::string &logFilePath) {
   std::string targetPath = logFilePath;
-  if (targetPath.empty()) {
+  const bool explicitPath = !targetPath.empty();
+  if (!explicitPath) {
     const char *home = std::getenv("HOME");
 #if defined(_WIN32)
     if (!home) {
@@ -34,13 +35,40 @@ void DaemonLogger::initialize(const std::string &logFilePath) {
     auto fileSink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(targetPath, 10 * 1024 * 1024, 3);
 
     std::vector<spdlog::sink_ptr> sinks{consoleSink, fileSink};
+    std::string latestLogPath;
+    std::string latestInitError;
+    if (!explicitPath) {
+      std::error_code cwdEc;
+      const auto cwd = std::filesystem::current_path(cwdEc);
+      if (!cwdEc && !cwd.empty()) {
+        const auto candidateLatest = cwd / "latest.log";
+        try {
+          // 工作目录下 latest.log：5 MB 单文件，保留 3 份历史轮转
+          auto latestSink =
+              std::make_shared<spdlog::sinks::rotating_file_sink_mt>(candidateLatest.string(), 5 * 1024 * 1024, 3);
+          sinks.push_back(latestSink);
+          latestLogPath = candidateLatest.string();
+        } catch (const spdlog::spdlog_ex &latestEx) {
+          latestInitError = latestEx.what();
+        }
+      }
+    }
+
     auto logger = std::make_shared<spdlog::logger>("babel_daemon", sinks.begin(), sinks.end());
     logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%t] [%n] %v");
     logger->set_level(spdlog::level::debug);
-    logger->flush_on(spdlog::level::info);
+    // 确保 debug 级别诊断日志（如 Lattice 候选列表、慢流 Prompt/输出）实时落盘，避免缓冲区截断
+    logger->flush_on(spdlog::level::debug);
 
     spdlog::set_default_logger(logger);
-    spdlog::info("DaemonLogger: Initialized logging to {}", targetPath);
+    if (!latestLogPath.empty()) {
+      spdlog::info("DaemonLogger: Initialized logging to {} and {}", targetPath, latestLogPath);
+    } else {
+      spdlog::info("DaemonLogger: Initialized logging to {}", targetPath);
+      if (!latestInitError.empty()) {
+        spdlog::warn("DaemonLogger: 工作目录 latest.log 初始化失败，已仅保留主日志文件: {}", latestInitError);
+      }
+    }
   } catch (const spdlog::spdlog_ex &ex) {
     // 降级使用控制台日志
     spdlog::error("DaemonLogger: Log init failed: {}", ex.what());
