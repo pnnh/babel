@@ -1,0 +1,68 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+CLAUDE.md
+  h_6465a203f88bd5 9
+babel/content/FloatingWindow.qml
+  h_6465a203f88bd5 13,27-33,71-74,95-108,113-184
+babel/main.cpp
+  h_6465a203f88bd5 144
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 36-205,451-607
+babel/src/fastpath/FastCorrector.h
+  h_6465a203f88bd5 15-28,58-60
+babel/src/fastpath/PinyinTrie.cpp
+  h_6465a203f88bd5 16,18-19,41-53,65-67,72-73,75,77-79,87,93-95,104-116,118,134-144
+babel/src/fastpath/PinyinTrie.h
+  h_6465a203f88bd5 42,45-50,58,62
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 3,99-106
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 33-35
+babel/src/ipc/UnixDomainSocketServer.cpp
+  h_6465a203f88bd5 8,11,17-25,28-32,36,67,69-70,77,84,89-92,100-102,106-107,116-128,134-147,150,156,167-168,173-174,179,186-188,191-197,202-203,205-220
+babel/src/ipc/UnixDomainSocketServer.h
+  h_6465a203f88bd5 5,10-13,20-21,26-28,42-47,56-57
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 16-17,258-269,634,840-1178
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 5,10-11,13,17,90-94,97-98,160,167-176,180-185,241-245,247-257,300,319-325
+docs/plan/macos-ime-evolution-plan.md
+  h_6465a203f88bd5 74,93,102
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 7-24,31-36,38,43-52,54-58,61,63-68,73,78-115,117-120,122,131-133,140-144,147-155
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 1-172
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 4-14,47-48,76-77,95-132,134,139,146,152,162-163,172-173,182-184,191,201-203,212,225-237
+macos/BabelInputMethod/Logger.swift
+  h_6465a203f88bd5 17-19
+specs/009-macos-pinyin-candidate-panel/checklists/requirements.md
+  h_6465a203f88bd5 1-14
+specs/009-macos-pinyin-candidate-panel/contracts/ipc-candidate-protocol-contract.md
+  h_6465a203f88bd5 1-66
+specs/009-macos-pinyin-candidate-panel/data-model.md
+  h_6465a203f88bd5 1-82
+specs/009-macos-pinyin-candidate-panel/plan.md
+  h_6465a203f88bd5 1-120
+specs/009-macos-pinyin-candidate-panel/quickstart.md
+  h_6465a203f88bd5 1-53
+specs/009-macos-pinyin-candidate-panel/research.md
+  h_6465a203f88bd5 1-66
+specs/009-macos-pinyin-candidate-panel/spec.md
+  h_6465a203f88bd5 1-114
+specs/009-macos-pinyin-candidate-panel/tasks.md
+  h_6465a203f88bd5 1-48
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 1-4,6-7,9-13,15-17,19-21,23,25,28-54,114-427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "df5b97a0e6fa05cec5a523d51e5e99dc89f463fe",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
