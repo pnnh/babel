@@ -1,0 +1,84 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+CLAUDE.md
+  h_6465a203f88bd5 9
+babel/content/FloatingWindow.qml
+  h_6465a203f88bd5 13,27-31,102-115,121,124,129,132,136-155,157-161
+babel/content/Main.qml
+  h_6465a203f88bd5 2,4-395
+babel/content/SettingsPanel.qml
+  h_6465a203f88bd5 10-11,15,18-21,23-24,26-29,31,33-34,36-55,284
+babel/main.cpp
+  h_6465a203f88bd5 9,11,15,17,114-151,166,182-185,187-190,195-202
+babel/src/fastpath/EnglishWordList.cpp
+  h_6465a203f88bd5 6,34-116,123-124,131-134,136,144-188,193-195,201-204,206
+babel/src/fastpath/EnglishWordList.h
+  h_6465a203f88bd5 3,6-7,12,14-17,19-20,23-27,30-31,34,37,40-49,52-71
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 6,20-26,30-31,213-274,387-400,416,420-449,461-483,485-486,508,526,529-542,561,565-627,632,675-676
+babel/src/fastpath/FastCorrector.h
+  h_6465a203f88bd5 52-59,65-66
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 19,46-47,49,62
+babel/src/fastpath/PinyinTrie.cpp
+  h_6465a203f88bd5 126-128
+babel/src/fastpath/PinyinTrie.h
+  h_6465a203f88bd5 37-41,43-47
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 16-17,32,91-92,95,110-112
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 14,37-39,61-62
+babel/src/ipc/UnixDomainSocketServer.cpp
+  h_6465a203f88bd5 143,148-154,185-196
+babel/src/ipc/UnixDomainSocketServer.h
+  h_6465a203f88bd5 45-47
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 21,635,637,658-659,663-666,668-669,674,676,695-705,707,715-823,959-967,969-973,975-991,994-997,1020-1021,1023,1025,1032-1059,1061-1063,1069-1072,1074-1076,1078,1080,1082-1131,1145-1149,1165-1171,1173,1179,1184,1186,1188-1193,1195-1198,1201-1202,1204,1216-1219,1231,1234,1237-1239,1242,1245,1248,1251-1252,1259,1265-1269,1271,1274-1275,1278,1282-1286,1290-1313,1317,1319-1321,1323
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 90-94,178-190,192-202,261-269,272-274,277-278,280,347,349,351,353-355
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 9-62,65,154,158,162,165-167,174,179,202,213
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 3,10-15,19,41-46,48-84,86-90,96-108,113-156,159-161,164-178,181-183,186,201
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 4,13-15,136-151,153,161,166,177,187,198,205,217,226,242-244,253-256
+specs/010-dock-workbench-hybrid-ime/checklists/requirements.md
+  h_6465a203f88bd5 1-35
+specs/010-dock-workbench-hybrid-ime/contracts/hybrid-ime-workbench-contract.md
+  h_6465a203f88bd5 1-25
+specs/010-dock-workbench-hybrid-ime/data-model.md
+  h_6465a203f88bd5 1-35
+specs/010-dock-workbench-hybrid-ime/plan.md
+  h_6465a203f88bd5 1-78
+specs/010-dock-workbench-hybrid-ime/quickstart.md
+  h_6465a203f88bd5 1-25
+specs/010-dock-workbench-hybrid-ime/research.md
+  h_6465a203f88bd5 1-35
+specs/010-dock-workbench-hybrid-ime/spec.md
+  h_6465a203f88bd5 1-149
+specs/010-dock-workbench-hybrid-ime/tasks.md
+  h_6465a203f88bd5 1-27
+tests/fastpath/EnglishWordListTest.cpp
+  h_6465a203f88bd5 1-65
+tests/fastpath/FastCorrectorTest.cpp
+  h_6465a203f88bd5 101-102,107,110,113,170-229
+tests/fastpath/PinyinLatticeTest.cpp
+  h_6465a203f88bd5 201-221
+tests/fastpath/PinyinTrieTest.cpp
+  h_6465a203f88bd5 129-142
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 194-195,205,212,229-242,247-258,261-269,282-283,287,298,302-303,307,311,313,315-316,385-415,417-418,421-449
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 758-859
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1837d833d81e268522de21cf6ef4c98675d563cf",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
