@@ -4,50 +4,122 @@ import InputMethodKit
 @objc(BabelInputController)
 public class BabelInputController: IMKInputController {
     private let ipcClient = IpcClient()
+    private var hasMarkedText: Bool = false
+    private weak var lastClient: (IMKTextInput & NSObjectProtocol)?
+
+    private func clearClientMarkedText(_ client: (IMKTextInput & NSObjectProtocol)?) {
+        let target = client ?? self.client() ?? lastClient
+        guard hasMarkedText, let activeClient = target else {
+            hasMarkedText = false
+            return
+        }
+        let empty = NSAttributedString(string: "")
+        activeClient.setMarkedText(
+            empty,
+            selectionRange: NSRange(location: 0, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+        )
+        hasMarkedText = false
+        BabelLogger.event.debug("Cleared client markedText")
+    }
 
     override public func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event = event, event.type == .keyDown else {
             return false
         }
 
-        // 安全输入检测：若系统开启安全输入（如密码输入框），强制直通
+        let client = (sender as? (IMKTextInput & NSObjectProtocol)) ?? self.client()
+        if let client = client {
+            lastClient = client
+        }
+
+        // 安全输入检测：若系统开启安全输入（如密码输入框），强制清理预编辑并直通
         if IsSecureEventInputEnabled() {
+            clearClientMarkedText(client)
             BabelLogger.event.info("SecureEventInput enabled, passing through keystroke")
             return false
         }
 
+        // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传
+        if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            clearClientMarkedText(client)
+            MainActor.assumeIsolated {
+                CandidatePanel.shared.hide()
+            }
+            ipcClient.sendReset()
+            return false
+        }
+
         let keyCode = Int(event.keyCode)
-        let characters = event.characters ?? ""
+        let rawChars = event.characters ?? ""
+        // 清洗控制字符（如 Backspace \u{08}、Delete \u{7f}、Return \r 及功能键私用区），避免透传或污染组合串
+        let printableChars = String(rawChars.unicodeScalars.filter { scalar in
+            scalar.value >= 0x20 && scalar.value <= 0x7E
+        })
         let modifiers = Int(event.modifierFlags.rawValue)
 
-        BabelLogger.event.debug("handleEvent: keyCode=\(keyCode) chars=\(characters)")
+        BabelLogger.event.debug("handleEvent: keyCode=\(keyCode) chars=\(printableChars)")
 
-        guard let result = ipcClient.sendKeyDown(keyCode: keyCode, characters: characters, modifiers: modifiers) else {
-            // IPC 不可达时自动无感降级为直通英文，严禁丢键
+        guard let result = ipcClient.sendKeyDown(keyCode: keyCode, characters: printableChars, modifiers: modifiers) else {
+            // IPC 不可达时清理残留预编辑并无感降级为直通英文，严禁丢键
+            clearClientMarkedText(client)
+            MainActor.assumeIsolated {
+                CandidatePanel.shared.hide()
+            }
             BabelLogger.event.info("IPC unreachable, passing through")
             return false
         }
 
-        guard let client = sender as? (IMKTextInput & NSObjectProtocol) else {
+        guard let activeClient = client else {
             return result.consumed
         }
 
         if result.action == "UPDATE_PREEDIT" {
-            let markedString = NSAttributedString(
-                string: result.markedText,
-                attributes: [
-                    .underlineStyle: NSUnderlineStyle.single.rawValue,
-                ]
-            )
-            client.setMarkedText(
-                markedString,
-                selectionRange: NSRange(location: result.markedText.count, length: 0),
-                replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
-            )
-            BabelLogger.event.debug("Updated markedText: \(result.markedText)")
+            if result.markedText.isEmpty {
+                clearClientMarkedText(activeClient)
+                MainActor.assumeIsolated {
+                    CandidatePanel.shared.hide()
+                }
+            } else {
+                let markedString = NSAttributedString(
+                    string: result.markedText,
+                    attributes: [
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    ]
+                )
+                let utf16Len = (result.markedText as NSString).length
+                activeClient.setMarkedText(
+                    markedString,
+                    selectionRange: NSRange(location: utf16Len, length: 0),
+                    replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+                )
+                hasMarkedText = true
+                BabelLogger.event.debug("Updated markedText: \(result.markedText)")
+
+                if result.candidates.isEmpty {
+                    MainActor.assumeIsolated {
+                        CandidatePanel.shared.hide()
+                    }
+                } else {
+                    var lineHeightRect = NSRect.zero
+                    _ = activeClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineHeightRect)
+                    MainActor.assumeIsolated {
+                        CandidatePanel.shared.update(
+                            candidates: result.candidates,
+                            pageIndex: result.pageIndex,
+                            totalPages: result.totalPages,
+                            cursorRect: lineHeightRect
+                        )
+                    }
+                }
+            }
         } else if result.action == "COMMIT_TEXT" {
+            hasMarkedText = false
+            MainActor.assumeIsolated {
+                CandidatePanel.shared.hide()
+            }
             // 原子化上屏最终文本，无需剪贴板中转
-            client.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             BabelLogger.commit.info("Committed text via insertText: \(result.commitText)")
         }
 
@@ -56,13 +128,30 @@ public class BabelInputController: IMKInputController {
 
     override public func activateServer(_ sender: Any!) {
         super.activateServer(sender)
+        if let client = sender as? (IMKTextInput & NSObjectProtocol) {
+            lastClient = client
+        }
         BabelLogger.lifecycle.info("activateServer called")
         _ = ipcClient.connectIfNeeded()
     }
 
     override public func deactivateServer(_ sender: Any!) {
         BabelLogger.lifecycle.info("deactivateServer called")
+        clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
+        MainActor.assumeIsolated {
+            CandidatePanel.shared.hide()
+        }
+        ipcClient.sendReset()
         super.deactivateServer(sender)
+    }
+
+    override public func commitComposition(_ sender: Any!) {
+        BabelLogger.lifecycle.info("commitComposition called")
+        clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
+        MainActor.assumeIsolated {
+            CandidatePanel.shared.hide()
+        }
+        ipcClient.sendReset()
     }
 }
 

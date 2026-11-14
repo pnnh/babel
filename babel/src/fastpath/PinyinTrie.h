@@ -39,10 +39,14 @@ class PinyinTrie {
   /// 词条全拼长度相对查询串的溢出量做上限约束（见 .cpp `kMaxFullPinyinPrefixOverreach`）。
   std::vector<TrieMatch> queryByFullPinyin(const std::string &pinyin, std::size_t maxResults = 5) const;
 
-  /// 简拼前缀匹配，按权重降序返回。简拼本身就是"多字符 key 对应短查询串"的压缩
-  /// 匹配场景（设计如此，非缺陷），不对前缀溢出量做约束，保持既有行为不变；
-  /// `exactLengthMatch` 字段仍如实反映是否精确匹配，供调用方按需使用。
+  /// 简拼前缀匹配，按权重降序返回（限制最大溢出深度以防止单字母遍历数十万条子树）。
   std::vector<TrieMatch> queryByAbbrev(const std::string &abbrev, std::size_t maxResults = 5) const;
+
+  /// 精确全拼匹配（maxOverreach = 0，仅返回完整匹配该拼音串的词条，按词频权重降序排列）
+  std::vector<TrieMatch> queryExactFullPinyin(const std::string &pinyin, std::size_t maxResults = 90) const;
+
+  /// 精确简拼匹配（maxOverreach = 0，仅返回简拼长度与查询串完全一致的词条，按词频权重降序排列）
+  std::vector<TrieMatch> queryExactAbbrev(const std::string &abbrev, std::size_t maxResults = 90) const;
 
  private:
   struct TrieNode {
@@ -51,10 +55,11 @@ class PinyinTrie {
   };
 
   static void insert(TrieNode *root, const std::string &key, const std::string &surfaceForm, double weight);
+  static void sortNodeCandidates(TrieNode *node);
   static std::vector<TrieMatch> queryPrefix(const TrieNode *root, const std::string &prefix, std::size_t maxResults,
                                              std::size_t maxOverreach);
   static void collectCandidates(const TrieNode *node, std::size_t depthBelowPrefix, std::size_t maxOverreach,
-                                 std::vector<TrieMatch> *out);
+                                std::size_t maxResultsPerNode, std::vector<TrieMatch> *out);
 
   std::unique_ptr<TrieNode> m_fullRoot;
   std::unique_ptr<TrieNode> m_abbrevRoot;

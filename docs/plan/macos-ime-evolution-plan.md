@@ -71,7 +71,7 @@
 
 ### 2.5 关键事件日志与排错体系
 * **前端（Swift IMKit）**：
-  * 采用 Apple 官方 `os.Logger`（Subsystem: `com.babel.inputmethod`）。
+  * 采用 Apple 官方 `os.Logger`（Subsystem: `xyz.huable.inputmethod.babel`）。
   * 关键日志点：
     * `lifecycle`：输入法激活（`activateServer`）、休眠（`deactivateServer`）。
     * `key_event`：按键捕获、键码、消费（`YES`）还是透传（`NO`）判定。
@@ -90,7 +90,7 @@
 
 ## 3. 分阶段实施演进路线 (Roadmap)
 
-### Phase 1: Swift IMKit 极简 Stub + IPC 通信骨架（当前 Step 1）
+### Phase 1: Swift IMKit 极简 Stub + IPC 通信骨架（已完成 - Feature 008）
 * **目标**：打通系统级输入法接入全链路，验证系统注册、击键拦截与 `[client insertText:]` 原生上屏。
 * **核心交付**：
   1. Swift 编写的 `BabelInputMethod.app`，安装在 `~/Library/Input Methods/`，系统“键盘 -> 输入源”可成功添加与激活。
@@ -99,7 +99,7 @@
   4. 落地 Swift `os.Logger` 与 C++ 结构化日志。
   5. 保留现有 Qt 浮窗模式不受影响。
 
-### Phase 2: 基础拼音候选与光标跟随原生 Panel
+### Phase 2: 基础拼音候选与光标跟随原生 Panel（当前 Step 2 - Feature 009）
 * **目标**：满足日常普通拼音输入法使用需求（单字、词组）。
 * **核心交付**：
   1. 原生 AppKit `NSPanel` 候选浮窗，获取 `[client attributesForCharacterIndex:lineHeightRectangle:]` 光标绝对坐标并贴合跟随。

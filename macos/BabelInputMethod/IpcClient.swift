@@ -1,6 +1,17 @@
 import Darwin
 import Foundation
 
+/// 按键 IPC 响应结果（包含候选词列表与分页信息）
+public struct KeyDownResult: Sendable {
+    public let consumed: Bool
+    public let action: String
+    public let markedText: String
+    public let commitText: String
+    public let candidates: [String]
+    public let pageIndex: Int
+    public let totalPages: Int
+}
+
 /// Unix Domain Socket 低延迟 IPC 客户端
 public final class IpcClient {
     private var socketFd: Int32 = -1
@@ -33,8 +44,8 @@ public final class IpcClient {
             return false
         }
 
-        // 设置读写超时 10ms，保证输入法主线程绝不被阻塞
-        var timeout = timeval(tv_sec: 0, tv_usec: 10_000)
+        // 设置读写超时 100ms，兼顾响应实时性与系统调度抖动容忍度，避免误触发断连
+        var timeout = timeval(tv_sec: 0, tv_usec: 100_000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
@@ -62,6 +73,8 @@ public final class IpcClient {
         }
 
         guard res == 0 else {
+            let err = errno
+            BabelLogger.ipc.error("Failed to connect \(self.socketPath): errno=\(err) (\(String(cString: strerror(err))))")
             close(fd)
             return false
         }
@@ -79,26 +92,64 @@ public final class IpcClient {
         }
     }
 
-    public func sendKeyDown(keyCode: Int, characters: String, modifiers: Int)
-        -> (consumed: Bool, action: String, markedText: String, commitText: String)?
-    {
+    public func sendReset() {
+        guard isConnected() else {
+            return
+        }
+
+        seq += 1
+        let envelope: [String: Any] = [
+            "seq": seq,
+            "type": "RESET",
+            "payload": [String: Any](),
+        ]
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: envelope) else {
+            return
+        }
+
+        var header = UInt32(jsonData.count).bigEndian
+        let writeHeader = Darwin.write(socketFd, &header, 4)
+        guard writeHeader == 4 else {
+            let err = errno
+            BabelLogger.ipc.error("sendReset writeHeader failed: ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            disconnect()
+            return
+        }
+
+        let writeBody = jsonData.withUnsafeBytes { ptr in
+            Darwin.write(socketFd, ptr.baseAddress, jsonData.count)
+        }
+        guard writeBody == jsonData.count else {
+            let err = errno
+            BabelLogger.ipc.error("sendReset writeBody failed: ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
+            disconnect()
+            return
+        }
+        BabelLogger.ipc.debug("Sent RESET seq=\(self.seq)")
+    }
+
+    public func sendKeyDown(keyCode: Int, characters: String, modifiers: Int) -> KeyDownResult? {
         guard connectIfNeeded() else {
+            BabelLogger.ipc.error("sendKeyDown aborted: unable to connect to socket \(self.socketPath)")
             return nil
         }
 
         seq += 1
+        let currentSeq = seq
         let payload: [String: Any] = [
             "keyCode": keyCode,
             "characters": characters,
             "modifiers": modifiers,
         ]
         let envelope: [String: Any] = [
-            "seq": seq,
+            "seq": currentSeq,
             "type": "KEY_DOWN",
             "payload": payload,
         ]
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: envelope) else {
+            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) JSONSerialization failed")
             return nil
         }
 
@@ -108,6 +159,8 @@ public final class IpcClient {
         // 发送 4 字节头部 + JSON
         let writeHeader = Darwin.write(socketFd, &header, 4)
         guard writeHeader == 4 else {
+            let err = errno
+            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) writeHeader failed: ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
@@ -116,6 +169,8 @@ public final class IpcClient {
             Darwin.write(socketFd, ptr.baseAddress, jsonData.count)
         }
         guard writeBody == jsonData.count else {
+            let err = errno
+            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) writeBody failed: ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
@@ -124,12 +179,16 @@ public final class IpcClient {
         var respLenBig: UInt32 = 0
         let readHeader = Darwin.read(socketFd, &respLenBig, 4)
         guard readHeader == 4 else {
+            let err = errno
+            let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
+            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) readHeader failed after \(elapsedMs)ms: ret=\(readHeader), errno=\(err) (\(String(cString: strerror(err))))")
             disconnect()
             return nil
         }
 
         let respLen = Int(UInt32(bigEndian: respLenBig))
         guard respLen > 0 && respLen <= 1024 * 1024 else {
+            BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) invalid respLen=\(respLen)")
             disconnect()
             return nil
         }
@@ -139,6 +198,9 @@ public final class IpcClient {
         while totalRead < respLen {
             let n = Darwin.read(socketFd, &buffer[totalRead], respLen - totalRead)
             guard n > 0 else {
+                let err = errno
+                let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
+                BabelLogger.ipc.error("sendKeyDown seq=\(currentSeq) readBody failed after \(elapsedMs)ms: n=\(n) (\(totalRead)/\(respLen)), errno=\(err) (\(String(cString: strerror(err))))")
                 disconnect()
                 return nil
             }
@@ -147,7 +209,7 @@ public final class IpcClient {
 
         let endTime = DispatchTime.now()
         let elapsedUs = Double(endTime.uptimeNanoseconds - startTime.uptimeNanoseconds) / 1000.0
-        BabelLogger.ipc.debug("[IPC RTT] seq=\(self.seq) elapsed=\(elapsedUs)µs")
+        BabelLogger.ipc.debug("[IPC RTT] seq=\(currentSeq) elapsed=\(elapsedUs)µs")
 
         let respData = Data(buffer)
         guard let obj = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any],
@@ -160,8 +222,19 @@ public final class IpcClient {
         let action = (payloadObj["action"] as? String) ?? "NONE"
         let markedText = (payloadObj["markedText"] as? String) ?? ""
         let commitText = (payloadObj["commitText"] as? String) ?? ""
+        let candidates = (payloadObj["candidates"] as? [String]) ?? []
+        let pageIndex = (payloadObj["pageIndex"] as? Int) ?? 0
+        let totalPages = (payloadObj["totalPages"] as? Int) ?? 0
 
-        return (consumed, action, markedText, commitText)
+        return KeyDownResult(
+            consumed: consumed,
+            action: action,
+            markedText: markedText,
+            commitText: commitText,
+            candidates: candidates,
+            pageIndex: pageIndex,
+            totalPages: totalPages
+        )
     }
 }
 

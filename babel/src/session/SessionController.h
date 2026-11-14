@@ -2,23 +2,25 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QSystemTrayIcon>
 #include <QVariantList>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <vector>
 
+#include "babel/src/fastpath/FastCorrector.h"
 #include "babel/src/focus/FocusContext.h"
 #include "babel/src/hotkey/HotkeyBinding.h"
 #include "babel/src/inject/InjectionResult.h"
+#include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
 #include "babel/src/session/OutputPreviewTypes.h"
 #include "babel/src/slowpath/ModelCatalog.h"
 
 class QTimer;
 
-namespace babel::fastpath {
-class FastCorrector;
-}
 namespace babel::slowpath {
 class DebounceScheduler;
 class LlmEngine;
@@ -85,8 +87,15 @@ class SessionController : public QObject {
   // 重启持久化。
   Q_PROPERTY(
       bool learningTipEnabled READ learningTipEnabled WRITE setLearningTipEnabled NOTIFY learningTipEnabledChanged)
+  // 统一输入法核心状态（Daemon IPC 模式与 Standalone 浮窗模式共用同一状态机与 FastCorrector 管线）
+  Q_PROPERTY(QString composingPreeditText READ composingPreeditText NOTIFY imeCompositionChanged)
+  Q_PROPERTY(QStringList candidateList READ candidateList NOTIFY imeCompositionChanged)
+  Q_PROPERTY(int candidatePageIndex READ candidatePageIndex NOTIFY imeCompositionChanged)
+  Q_PROPERTY(int candidateTotalPages READ candidateTotalPages NOTIFY imeCompositionChanged)
 
  public:
+  static constexpr int kImeCandidatePageSize = 9;
+
   /// 浮窗关闭原因（qml-cpp-session-interface.md 的 sessionClosed(reason) 信号参数）。
   enum class CloseReason { Confirmed, Cancelled };
   Q_ENUM(CloseReason)
@@ -148,15 +157,32 @@ class SessionController : public QObject {
 
   /// 供测试/集成装配注入依赖（非 QML 可见），均为非拥有裸指针语义以外的所有权转移。
   void setFastCorrector(std::unique_ptr<babel::fastpath::FastCorrector> corrector);
+  void setSharedFastCorrector(std::shared_ptr<babel::fastpath::FastCorrector> corrector);
   void setDebounceScheduler(std::unique_ptr<babel::slowpath::DebounceScheduler> scheduler);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
   void setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer);
   void setPasteInjector(std::unique_ptr<babel::inject::PasteInjector> injector);
   void setGlobalHotkey(std::unique_ptr<babel::hotkey::GlobalHotkey> hotkey);
 
+  std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector() const { return m_fastCorrector; }
+
+  /// 统一处理输入法按键事件（Daemon IPC 模式与 Standalone 浮窗模式共用同一核心状态机）
+  babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
+
+  QString composingPreeditText() const;
+  QStringList candidateList() const;
+  int candidatePageIndex() const;
+  int candidateTotalPages() const;
+
  public slots:
   /// 每次击键后由 QML 调用（FR-003/FR-004/FR-005）。
   Q_INVOKABLE void submitKeystrokes(const QString &text);
+  /// 重置当前输入法拼音组合会话
+  Q_INVOKABLE void resetImeSession();
+  /// 供 Standalone 浮窗 QML 拦截按键并复用 handleImeKeyDown 核心逻辑
+  Q_INVOKABLE bool handleFloatingKeyPress(int qtKey, const QString &text, int qtModifiers = 0);
+  /// 供 Standalone 浮窗点击候选词选词
+  Q_INVOKABLE void selectFloatingCandidate(int indexInPage);
   /// 回车确认（FR-006/FR-007/FR-008）。
   Q_INVOKABLE void confirm();
   /// Esc 或再次触发热键（FR-006）。
@@ -212,7 +238,23 @@ class SessionController : public QObject {
   /// （构造函数设置初始默认值 true 时不 emit，仅属性变化后才通知）。
   void learningTipEnabledChanged();
 
+  /// 统一输入法预编辑或候选列表状态变化时发出
+  void imeCompositionChanged();
+  /// 独立浮窗模式下输入法选词上屏一段文本时发出，供 QML 同步插入输入槽
+  void imeTextCommitted(const QString &committedText);
+
  private:
+  struct ImeSelectedSegment {
+    std::string surfaceForm;
+    std::string consumedPinyin;
+  };
+
+  void refreshImeCandidates();
+  int totalImePages() const;
+  babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
+  babel::ipc::KeyDownResponsePayload selectImeCandidateInPage(int indexInPage);
+  void applyFloatingCommitText(const std::string &commitText);
+
   void setState(FloatingSessionState next);
   void onSlowPathTriggered(const QString &inputSnapshot);
   void resetSessionData();
@@ -255,7 +297,7 @@ class SessionController : public QObject {
   /// 先例，不跨应用重启持久化）。
   bool m_learningTipEnabled = true;
 
-  std::unique_ptr<babel::fastpath::FastCorrector> m_fastCorrector;
+  std::shared_ptr<babel::fastpath::FastCorrector> m_fastCorrector;
   std::unique_ptr<babel::slowpath::DebounceScheduler> m_debounceScheduler;
   // 002-lattice-dict-model-switch（research.md §8）：由 unique_ptr 改为
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例
@@ -274,6 +316,13 @@ class SessionController : public QObject {
   /// FR-008 防重复提示守卫：同一次应用运行期内 MUST NOT 重复展示热键注册
   /// 失败通知超过一次。
   bool m_hotkeyFailureNoticeShown = false;
+
+  // 统一输入法组合与候选词分页状态（由 Daemon IPC 与 Standalone 浮窗共享）
+  std::string m_imeComposingText;
+  std::vector<ImeSelectedSegment> m_imeSelectedSegments;
+  std::vector<babel::fastpath::ImeCandidate> m_imeAllCandidates;
+  std::string m_imeFormattedRemainingPreedit;
+  int m_imeCurrentPage = 0;
 };
 
 }  // namespace babel::session

@@ -14,6 +14,9 @@ public enum BabelLogger {
     /// 跨进程通信（UDS 连接状态、耗时、异常）
     public static let ipc = Logger(subsystem: subsystem, category: "ipc")
 
+    /// 候选浮窗与光标定位日志
+    public static let ui = Logger(subsystem: subsystem, category: "ui")
+
     /// 上屏提交事件
     public static let commit = Logger(subsystem: subsystem, category: "commit")
 }

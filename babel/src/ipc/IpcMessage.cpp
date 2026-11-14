@@ -1,5 +1,6 @@
 #include "babel/src/ipc/IpcMessage.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
@@ -94,6 +95,14 @@ IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePa
   obj[QStringLiteral("action")] = QString::fromStdString(payload.action);
   obj[QStringLiteral("markedText")] = QString::fromStdString(payload.markedText);
   obj[QStringLiteral("commitText")] = QString::fromStdString(payload.commitText);
+
+  QJsonArray candidatesArray;
+  for (const auto &candidate : payload.candidates) {
+    candidatesArray.append(QString::fromStdString(candidate));
+  }
+  obj[QStringLiteral("candidates")] = candidatesArray;
+  obj[QStringLiteral("pageIndex")] = payload.pageIndex;
+  obj[QStringLiteral("totalPages")] = payload.totalPages;
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;

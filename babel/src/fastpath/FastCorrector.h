@@ -12,6 +12,20 @@
 
 namespace babel::fastpath {
 
+/// 输入法单条候选词及其消费的原始拼音长度
+struct ImeCandidate {
+  std::string surfaceForm;        ///< 候选中文词形（如 "我今天"、"我"）
+  std::size_t matchedLength = 0;  ///< 消费的 rawPinyin 字节长度（含其中的 '\'' 分隔符）
+  double weight = 0.0;            ///< 排序权重
+};
+
+/// 输入法连续拼音切分与候选检索结果
+struct ImeSegmentationResult {
+  std::string formattedPreedit;          ///< 以空格分隔音节的预编辑文本（如 "wo jin tian"）
+  std::vector<std::string> syllables;    ///< 切分出的拼音音节序列
+  std::vector<ImeCandidate> candidates;  ///< 排序去重后的候选词列表（支持多页翻页）
+};
+
 /// 快流统一入口（research.md §2 自研选型）：击键 → 规整化候选文本 / 多候选格
 /// （002-lattice-dict-model-switch 新增 `buildLattice()`）。
 /// 对外行为：编辑距离前缀索引思路 + 拼音/简拼 Trie 查询 + QWERTY 键位邻近加权，
@@ -40,6 +54,9 @@ class FastCorrector {
   /// `rawWeight` 降序排序后截断 Top-K=8（research.md §5.4）再计算 `normalizedWeight`；
   /// 非拼音 token 保留为透传格位（恒为单候选，`source = Passthrough`）。
   PinyinLattice buildLattice(const QString &rawInput) const;
+
+  /// 针对输入法连续拼音串（如 "wojintian"、"nihao"、"zg"）执行音节切分与多候选检索
+  ImeSegmentationResult queryImePinyin(const std::string &rawPinyin, std::size_t maxCandidates = 90) const;
 
  private:
   PinyinLatticeCell buildLatticeCell(int tokenIndex, const std::string &token) const;

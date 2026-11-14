@@ -13,10 +13,10 @@ namespace {
 /// 与词条全拼仅差 1 个尾随字符"这一相对宽松场景的完成式建议（如用户习惯性少打
 /// 最后一个音节字母的场景），具体数值已用 `FastCorrectorTest.cpp`/
 /// `FastCorrectorRealDictionaryPerformanceTest.cpp` 正例回归验证不影响既有召回。
+/// 全拼前缀查询允许的最大溢出深度
 constexpr std::size_t kMaxFullPinyinPrefixOverreach = 1;
-/// 简拼匹配设计上就是"短查询串对应长 key"的压缩匹配，不做溢出约束（保持既有行
-/// 为），用一个足够大的哨兵值表示"实际不限制"。
-constexpr std::size_t kUnlimitedOverreach = std::numeric_limits<std::size_t>::max();
+/// 简拼前缀查询允许的最大溢出深度：设为 1 可避免单字母查询（如 'n'/'w'）遍历数十万节点的整棵多字词子树
+constexpr std::size_t kMaxAbbrevPrefixOverreach = 1;
 }  // namespace
 
 PinyinTrie::PinyinTrie() : m_fullRoot(std::make_unique<TrieNode>()), m_abbrevRoot(std::make_unique<TrieNode>()) {}
@@ -38,6 +38,19 @@ void PinyinTrie::insert(TrieNode *root, const std::string &key, const std::strin
   node->candidates.emplace_back(surfaceForm, weight);
 }
 
+void PinyinTrie::sortNodeCandidates(TrieNode *node) {
+  if (!node) {
+    return;
+  }
+  if (node->candidates.size() > 1) {
+    std::sort(node->candidates.begin(), node->candidates.end(),
+              [](const auto &a, const auto &b) { return a.second > b.second; });
+  }
+  for (auto &[ch, child] : node->children) {
+    sortNodeCandidates(child.get());
+  }
+}
+
 void PinyinTrie::build(const std::vector<DictionaryEntry> &entries) {
   m_fullRoot = std::make_unique<TrieNode>();
   m_abbrevRoot = std::make_unique<TrieNode>();
@@ -49,17 +62,21 @@ void PinyinTrie::build(const std::vector<DictionaryEntry> &entries) {
       insert(m_abbrevRoot.get(), entry.pinyinAbbrev, entry.surfaceForm, entry.frequencyWeight);
     }
   }
+  // 预排序每个节点候选，使精确查询达到 O(maxResults) 零全量排序开销
+  sortNodeCandidates(m_fullRoot.get());
+  sortNodeCandidates(m_abbrevRoot.get());
 }
 
 /// 深度优先收集某子树下的候选词，`depthBelowPrefix` 为当前节点相对"查询串匹配
 /// 完成时所在节点"的下探深度（0 表示恰好在该节点上精确命中，即
-/// `exactLengthMatch=true`）。`maxOverreach` 为允许的最大下探深度：超出后既不
-/// 收录该节点候选，也不再继续下探子树（剪枝，避免真实词库规模下对深层无关子
-/// 树做无意义遍历）。
+/// `exactLengthMatch=true`）。`maxOverreach` 为允许的最大下探深度；由于各节点已预先
+/// 按词频降序排列，单节点最多采集前 `maxResultsPerNode` 条即可保证全局 Top-K 无损。
 void PinyinTrie::collectCandidates(const TrieNode *node, std::size_t depthBelowPrefix, std::size_t maxOverreach,
-                                    std::vector<TrieMatch> *out) {
+                                   std::size_t maxResultsPerNode, std::vector<TrieMatch> *out) {
   if (depthBelowPrefix <= maxOverreach) {
-    for (const auto &[surfaceForm, weight] : node->candidates) {
+    const std::size_t limit = std::min(maxResultsPerNode, node->candidates.size());
+    for (std::size_t i = 0; i < limit; ++i) {
+      const auto &[surfaceForm, weight] = node->candidates[i];
       out->push_back(TrieMatch{surfaceForm, weight, depthBelowPrefix == 0});
     }
   }
@@ -67,12 +84,15 @@ void PinyinTrie::collectCandidates(const TrieNode *node, std::size_t depthBelowP
     return;
   }
   for (const auto &[ch, child] : node->children) {
-    collectCandidates(child.get(), depthBelowPrefix + 1, maxOverreach, out);
+    collectCandidates(child.get(), depthBelowPrefix + 1, maxOverreach, maxResultsPerNode, out);
   }
 }
 
 std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryPrefix(const TrieNode *root, const std::string &prefix,
                                                              std::size_t maxResults, std::size_t maxOverreach) {
+  if (maxResults == 0) {
+    return {};
+  }
   const TrieNode *node = root;
   for (const char ch : prefix) {
     const auto it = node->children.find(ch);
@@ -81,8 +101,21 @@ std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryPrefix(const TrieNode *root,
     }
     node = it->second.get();
   }
+
+  // maxOverreach == 0 且节点已预排序：直接切片返回，无需子树遍历或重排序
+  if (maxOverreach == 0) {
+    const std::size_t limit = std::min(maxResults, node->candidates.size());
+    std::vector<TrieMatch> direct;
+    direct.reserve(limit);
+    for (std::size_t i = 0; i < limit; ++i) {
+      const auto &[surfaceForm, weight] = node->candidates[i];
+      direct.push_back(TrieMatch{surfaceForm, weight, true});
+    }
+    return direct;
+  }
+
   std::vector<TrieMatch> gathered;
-  collectCandidates(node, 0, maxOverreach, &gathered);
+  collectCandidates(node, 0, maxOverreach, maxResults, &gathered);
   std::sort(gathered.begin(), gathered.end(),
             [](const TrieMatch &a, const TrieMatch &b) { return a.weight > b.weight; });
   if (gathered.size() > maxResults) {
@@ -98,7 +131,17 @@ std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByFullPinyin(const std::stri
 
 std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByAbbrev(const std::string &abbrev,
                                                               std::size_t maxResults) const {
-  return queryPrefix(m_abbrevRoot.get(), abbrev, maxResults, kUnlimitedOverreach);
+  return queryPrefix(m_abbrevRoot.get(), abbrev, maxResults, kMaxAbbrevPrefixOverreach);
+}
+
+std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryExactFullPinyin(const std::string &pinyin,
+                                                                    std::size_t maxResults) const {
+  return queryPrefix(m_fullRoot.get(), pinyin, maxResults, 0);
+}
+
+std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryExactAbbrev(const std::string &abbrev,
+                                                                std::size_t maxResults) const {
+  return queryPrefix(m_abbrevRoot.get(), abbrev, maxResults, 0);
 }
 
 }  // namespace babel::fastpath

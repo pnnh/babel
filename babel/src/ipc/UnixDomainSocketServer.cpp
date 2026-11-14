@@ -5,25 +5,35 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <iostream>
+#include <spdlog/spdlog.h>
 
-#include "babel/src/fastpath/FastCorrector.h"
-#include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/slowpath/ModelPaths.h"
 
 namespace babel::ipc {
 
-UnixDomainSocketServer::UnixDomainSocketServer(std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector,
-                                               QObject *parent)
-    : QObject(parent), m_fastCorrector(std::move(fastCorrector)), m_server(new QLocalServer(this)) {
+UnixDomainSocketServer::UnixDomainSocketServer(babel::session::SessionController *sessionController, QObject *parent)
+    : QObject(parent), m_sessionController(sessionController), m_server(new QLocalServer(this)) {
+  if (!m_sessionController) {
+    m_ownedSessionController = std::make_unique<babel::session::SessionController>();
+    m_sessionController = m_ownedSessionController.get();
+  }
   connect(m_server, &QLocalServer::newConnection, this, &UnixDomainSocketServer::handleNewConnection);
 }
 
-UnixDomainSocketServer::~UnixDomainSocketServer() {
-  stop();
+UnixDomainSocketServer::UnixDomainSocketServer(std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector,
+                                               QObject *parent)
+    : QObject(parent),
+      m_ownedSessionController(std::make_unique<babel::session::SessionController>()),
+      m_sessionController(m_ownedSessionController.get()),
+      m_server(new QLocalServer(this)) {
+  m_ownedSessionController->setSharedFastCorrector(std::move(fastCorrector));
+  connect(m_server, &QLocalServer::newConnection, this, &UnixDomainSocketServer::handleNewConnection);
 }
+
+UnixDomainSocketServer::~UnixDomainSocketServer() { stop(); }
 
 bool UnixDomainSocketServer::start(const std::string &socketPath) {
   stop();
@@ -54,30 +64,32 @@ bool UnixDomainSocketServer::start(const std::string &socketPath) {
   m_server->setSocketOptions(QLocalServer::UserAccessOption);
   const bool ok = m_server->listen(QString::fromStdString(m_socketPath));
   if (ok) {
-    std::cout << "[UnixDomainSocketServer] Listening on " << m_socketPath << std::endl;
+    spdlog::info("[UnixDomainSocketServer] Listening on {}", m_socketPath);
   } else {
-    std::cerr << "[UnixDomainSocketServer] Failed to listen on " << m_socketPath << ": "
-              << m_server->errorString().toStdString() << std::endl;
+    spdlog::error("[UnixDomainSocketServer] Failed to listen on {}: {}", m_socketPath,
+                  m_server->errorString().toStdString());
   }
   return ok;
 }
 
 void UnixDomainSocketServer::stop() {
   if (m_server && m_server->isListening()) {
+    spdlog::info("[UnixDomainSocketServer] Stopping server on {}", m_socketPath);
     m_server->close();
     std::error_code ec;
     std::filesystem::remove(m_socketPath, ec);
   }
 }
 
-std::string UnixDomainSocketServer::socketPath() const {
-  return m_socketPath;
-}
+std::string UnixDomainSocketServer::socketPath() const { return m_socketPath; }
 
 void UnixDomainSocketServer::handleNewConnection() {
   while (m_server->hasPendingConnections()) {
     QLocalSocket *socket = m_server->nextPendingConnection();
-    std::cout << "[UnixDomainSocketServer] Client connected" << std::endl;
+    const qintptr desc = socket ? socket->socketDescriptor() : -1;
+    spdlog::info("[UnixDomainSocketServer] Client connected (fd={}, ptr={}, staleBufferBytes={})", desc,
+                 static_cast<const void *>(socket), m_receiveBuffer.size());
+    m_receiveBuffer.clear();
     connect(socket, &QLocalSocket::readyRead, this, &UnixDomainSocketServer::handleClientReadyRead);
     connect(socket, &QLocalSocket::disconnected, this, &UnixDomainSocketServer::handleClientDisconnected);
   }
@@ -85,10 +97,14 @@ void UnixDomainSocketServer::handleNewConnection() {
 
 void UnixDomainSocketServer::handleClientReadyRead() {
   auto *socket = qobject_cast<QLocalSocket *>(sender());
-  if (!socket) return;
+  if (!socket) {
+    return;
+  }
 
   const QByteArray incoming = socket->readAll();
   m_receiveBuffer.insert(m_receiveBuffer.end(), incoming.begin(), incoming.end());
+  spdlog::debug("[UnixDomainSocketServer] Received {} bytes from ptr={} (bufferTotal={})", incoming.size(),
+                static_cast<const void *>(socket), m_receiveBuffer.size());
 
   while (auto msgOpt = tryExtractFrame(m_receiveBuffer)) {
     processMessage(socket, *msgOpt);
@@ -97,20 +113,47 @@ void UnixDomainSocketServer::handleClientReadyRead() {
 
 void UnixDomainSocketServer::handleClientDisconnected() {
   auto *socket = qobject_cast<QLocalSocket *>(sender());
-  std::cout << "[UnixDomainSocketServer] Client disconnected" << std::endl;
+  const int errCode = socket ? static_cast<int>(socket->error()) : -1;
+  const std::string errStr = socket ? socket->errorString().toStdString() : "unknown";
+  const std::size_t pendingBytes = m_receiveBuffer.size();
+  const std::string preeditBeforeReset =
+      m_sessionController ? m_sessionController->composingPreeditText().toStdString() : "";
+
+  spdlog::info(
+      "[UnixDomainSocketServer] Client disconnected (ptr={}, socketError={} '{}', remainingBufferBytes={}, "
+      "activePreedit='{}')",
+      static_cast<const void *>(socket), errCode, errStr, pendingBytes, preeditBeforeReset);
+
+  m_receiveBuffer.clear();
+  resetSession();
   if (socket) {
     socket->deleteLater();
   }
 }
 
+void UnixDomainSocketServer::resetSession() {
+  if (m_sessionController) {
+    m_sessionController->resetImeSession();
+  }
+}
+
+KeyDownResponsePayload UnixDomainSocketServer::handleKeyDown(int keyCode, const std::string &characters,
+                                                             int modifiers) {
+  if (!m_sessionController) {
+    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0};
+  }
+  return m_sessionController->handleImeKeyDown(keyCode, characters, modifiers);
+}
+
 void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessage &msg) {
   if (!socket || socket->state() != QLocalSocket::ConnectedState) {
+    spdlog::warn("[UnixDomainSocketServer] Drop message seq={} because socket is not connected", msg.seq);
     return;
   }
 
   if (msg.type == MessageType::Hello) {
     HelloResponsePayload helloPayload;
-    helloPayload.version = "0.1.0";
+    helloPayload.version = "0.2.0";
     helloPayload.daemonStatus = "READY";
     const auto modelPath = babel::slowpath::ModelPaths::resolveModelFilePath();
     std::error_code ec;
@@ -121,78 +164,61 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
     const auto frame = resp.serialize();
     socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
     socket->flush();
+    spdlog::info("[UnixDomainSocketServer] HELLO seq={} replied ({} bytes, modelAvailable={})", msg.seq, frame.size(),
+                 helloPayload.modelAvailable);
     return;
   }
 
   if (msg.type == MessageType::Reset) {
-    m_currentComposingText.clear();
+    spdlog::debug("[UnixDomainSocketServer] RESET seq={} -> resetSession()", msg.seq);
+    resetSession();
     return;
   }
 
   if (msg.type == MessageType::KeyDown) {
+    const auto startTime = std::chrono::steady_clock::now();
     KeyDownResponsePayload keyResp;
     keyResp.consumed = false;
     keyResp.action = "NONE";
 
     const QByteArray bytes(msg.rawPayloadJson.data(), static_cast<qsizetype>(msg.rawPayloadJson.size()));
     const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+    int keyCode = 0;
+    std::string characters;
+    int modifiers = 0;
     if (doc.isObject()) {
       const QJsonObject obj = doc.object();
-      const int keyCode = obj.value(QStringLiteral("keyCode")).toInt(0);
-      const QString characters = obj.value(QStringLiteral("characters")).toString();
-
-      // macOS 键码对应（US ANSI 键盘布局）：
-      // 36: Return / Enter
-      // 51: Backspace / Delete
-      // 49: Space
-      // 53: Escape
-      if (keyCode == 53) {  // Escape: 取消输入
-        m_currentComposingText.clear();
-        keyResp.consumed = true;
-        keyResp.action = "UPDATE_PREEDIT";
-        keyResp.markedText = "";
-      } else if (keyCode == 36) {  // Enter: 确认上屏原始拼音/当前内容
-        if (!m_currentComposingText.empty()) {
-          keyResp.consumed = true;
-          keyResp.action = "COMMIT_TEXT";
-          keyResp.commitText = m_currentComposingText;
-          m_currentComposingText.clear();
-        }
-      } else if (keyCode == 51) {  // Backspace
-        if (!m_currentComposingText.empty()) {
-          m_currentComposingText.pop_back();
-          keyResp.consumed = true;
-          keyResp.action = "UPDATE_PREEDIT";
-          keyResp.markedText = m_currentComposingText;
-        }
-      } else if (keyCode == 49) {  // Space: 上屏候选词/当前词
-        if (!m_currentComposingText.empty()) {
-          keyResp.consumed = true;
-          keyResp.action = "COMMIT_TEXT";
-          // 若有快流分词与候选，优先取首个候选词或当前文本
-          if (m_fastCorrector) {
-            const auto lattice = m_fastCorrector->buildLattice(QString::fromStdString(m_currentComposingText));
-            const QString displayText = lattice.toDisplayText();
-            keyResp.commitText = displayText.isEmpty() ? m_currentComposingText : displayText.toStdString();
-          } else {
-            keyResp.commitText = m_currentComposingText;
-          }
-          m_currentComposingText.clear();
-        }
-      } else if (!characters.isEmpty() && characters.at(0).isLetterOrNumber()) {
-        m_currentComposingText += characters.toStdString();
-        keyResp.consumed = true;
-        keyResp.action = "UPDATE_PREEDIT";
-        keyResp.markedText = m_currentComposingText;
-      }
+      keyCode = obj.value(QStringLiteral("keyCode")).toInt(0);
+      characters = obj.value(QStringLiteral("characters")).toString().toStdString();
+      modifiers = obj.value(QStringLiteral("modifiers")).toInt(0);
+      keyResp = handleKeyDown(keyCode, characters, modifiers);
+    } else {
+      spdlog::warn("[UnixDomainSocketServer] KEY_DOWN seq={} has invalid JSON payload: {}", msg.seq,
+                   msg.rawPayloadJson);
     }
 
     const IpcMessage resp = IpcMessage::makeKeyDownResponse(msg.seq, keyResp);
     const auto frame = resp.serialize();
-    socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
+    const qint64 written =
+        socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
     socket->flush();
+    const auto elapsedUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
+
+    if (written != static_cast<qint64>(frame.size())) {
+      spdlog::warn("[UnixDomainSocketServer] KEY_DOWN seq={} partial/failed socket write ({}/{})", msg.seq, written,
+                   frame.size());
+    } else {
+      spdlog::debug(
+          "[UnixDomainSocketServer] KEY_DOWN seq={} keyCode={} chars='{}' -> action={} consumed={} cands={} "
+          "written={}B ({}us)",
+          msg.seq, keyCode, characters, keyResp.action, keyResp.consumed, keyResp.candidates.size(), written,
+          elapsedUs);
+    }
+  } else {
+    spdlog::warn("[UnixDomainSocketServer] Unknown/unhandled message seq={} type={}", msg.seq,
+                 static_cast<int>(msg.type));
   }
 }
 
 }  // namespace babel::ipc
-

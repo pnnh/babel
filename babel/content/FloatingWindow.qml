@@ -10,7 +10,7 @@ Window {
 
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint
     width: 480
-    height: 270
+    height: SessionController.settingsVisible ? 270 : Math.max(270, mainColumn.implicitHeight + 24)
     visible: false
     color: "transparent"
 
@@ -23,6 +23,13 @@ Window {
         }
         function onSessionClosed(reason) {
             floatingWindow.visible = false;
+        }
+        function onImeTextCommitted(committedText) {
+            const atEnd = (rawInput.cursorPosition === rawInput.length);
+            rawInput.insert(rawInput.cursorPosition, committedText);
+            if (!atEnd) {
+                SessionController.submitKeystrokes(rawInput.text);
+            }
         }
     }
 
@@ -61,7 +68,10 @@ Window {
         }
 
         Column {
-            anchors.fill: parent
+            id: mainColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
             anchors.margins: 12
             spacing: 8
 
@@ -82,10 +92,93 @@ Window {
                     color: "white"
                     font.pixelSize: 16
                     focus: true
-                    Keys.onReturnPressed: SessionController.confirm()
-                    Keys.onEnterPressed: SessionController.confirm()
-                    Keys.onEscapePressed: SessionController.cancel()
+                    Keys.onPressed: (event) => {
+                        // 统一由 SessionController 输入法状态机优先处理（与系统 IMKit 完全同源）
+                        if (SessionController.handleFloatingKeyPress(event.key, event.text, event.modifiers)) {
+                            event.accepted = true;
+                            return;
+                        }
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            SessionController.confirm();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Escape) {
+                            SessionController.cancel();
+                            event.accepted = true;
+                        }
+                    }
                     onTextEdited: SessionController.submitKeystrokes(text)
+                }
+            }
+
+            // 统一输入法预编辑与候选词栏（与系统 IMKit 共享同一套 1~9 分页候选与选词逻辑）
+            Rectangle {
+                width: parent.width
+                visible: SessionController.composingPreeditText.length > 0 || SessionController.candidateList.length > 0
+                color: "#22252a"
+                border.color: "#4a90e2"
+                border.width: 1
+                radius: 4
+                implicitHeight: imeColumn.implicitHeight + 12
+
+                Column {
+                    id: imeColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 6
+                    spacing: 4
+
+                    Text {
+                        width: parent.width
+                        visible: SessionController.composingPreeditText.length > 0
+                        text: SessionController.composingPreeditText
+                        color: "#f8e71c"
+                        font.pixelSize: 14
+                        font.bold: true
+                        elide: Text.ElideLeft
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+
+                        Repeater {
+                            model: SessionController.candidateList
+                            delegate: Rectangle {
+                                required property int index
+                                required property string modelData
+                                radius: 3
+                                color: index === 0 ? "#2d4f7c" : "transparent"
+                                implicitWidth: candLabel.implicitWidth + 8
+                                implicitHeight: candLabel.implicitHeight + 4
+
+                                Text {
+                                    id: candLabel
+                                    anchors.centerIn: parent
+                                    text: (index + 1) + ". " + modelData
+                                    color: index === 0 ? "#ffffff" : "#dcdcdc"
+                                    font.pixelSize: 14
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        SessionController.selectFloatingCandidate(index);
+                                        rawInput.forceActiveFocus();
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: SessionController.candidateTotalPages > 1
+                            text: (SessionController.candidatePageIndex + 1) + "/" + SessionController.candidateTotalPages + " (-/=)"
+                            color: "#888888"
+                            font.pixelSize: 12
+                            height: 22
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                 }
             }
 

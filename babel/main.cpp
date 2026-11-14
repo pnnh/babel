@@ -141,7 +141,7 @@ int main(int argc, char *argv[]) {
     babel::session::SessionController sessionController;
     sessionController.bootstrapPlatformDefaults();
 
-    auto server = std::make_unique<babel::ipc::UnixDomainSocketServer>(nullptr, &app);
+    auto server = std::make_unique<babel::ipc::UnixDomainSocketServer>(&sessionController, &app);
     if (!server->start()) {
       spdlog::error("main: 启动 Unix Domain Socket 服务失败");
       return -1;

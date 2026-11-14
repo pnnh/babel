@@ -30,6 +30,9 @@ struct KeyDownResponsePayload {
   std::string action;  // "NONE", "UPDATE_PREEDIT", "COMMIT_TEXT"
   std::string markedText;
   std::string commitText;
+  std::vector<std::string> candidates;  ///< 当前页候选词列表（最多 9 项，对应 1~9）
+  int pageIndex = 0;                    ///< 当前页码（从 0 开始）
+  int totalPages = 0;                   ///< 总页数
 };
 
 struct HelloResponsePayload {

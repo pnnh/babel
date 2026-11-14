@@ -33,6 +33,176 @@ constexpr std::size_t kTopKCandidates = 8;
 /// `FastCorrectorTest.cpp` 既有正例（`hqo` 长度 3）验证该最小长度不影响既有编
 /// 辑距离纠错召回率。
 constexpr std::size_t kMinEditDistanceFallbackTokenLength = 2;
+
+/// 标准现代汉语拼音合法音节表（含 "m", "n", "ng", "lv", "lve", "nv", "nve"）
+const std::unordered_set<std::string> &validPinyinSyllables() {
+  static const std::unordered_set<std::string> kSyllables = {
+      "a",     "ai",    "an",    "ang",   "ao",    "ba",    "bai",   "ban",   "bang",  "bao",   "bei",   "ben",   "beng",
+      "bi",    "bian",  "biao",  "bie",   "bin",   "bing",  "bo",    "bu",    "ca",    "cai",   "can",   "cang",  "cao",
+      "ce",    "cei",   "cen",   "ceng",  "cha",   "chai",  "chan",  "chang", "chao",  "che",   "chen",  "cheng", "chi",
+      "chong", "chou",  "chu",   "chua",  "chuai", "chuan", "chuang","chui",  "chun",  "chuo",  "ci",    "cong",  "cou",
+      "cu",    "cuan",  "cui",   "cun",   "cuo",   "da",    "dai",   "dan",   "dang",  "dao",   "de",    "dei",   "den",
+      "deng",  "di",    "dia",   "dian",  "diao",  "die",   "ding",  "diu",   "dong",  "dou",   "du",    "duan",  "dui",
+      "dun",   "duo",   "e",     "ei",    "en",    "eng",   "er",    "fa",    "fan",   "fang",  "fei",   "fen",   "feng",
+      "fo",    "fou",   "fu",    "ga",    "gai",   "gan",   "gang",  "gao",   "ge",    "gei",   "gen",   "geng",  "gong",
+      "gou",   "gu",    "gua",   "guai",  "guan",  "guang", "gui",   "gun",   "guo",   "ha",    "hai",   "han",   "hang",
+      "hao",   "he",    "hei",   "hen",   "heng",  "hong",  "hou",   "hu",    "hua",   "huai",  "huan",  "huang", "hui",
+      "hun",   "huo",   "ji",    "jia",   "jian",  "jiang", "jiao",  "jie",   "jin",   "jing",  "jiong", "jiu",   "ju",
+      "juan",  "jue",   "jun",   "ka",    "kai",   "kan",   "kang",  "kao",   "ke",    "kei",   "ken",   "keng",  "kong",
+      "kou",   "ku",    "kua",   "kuai",  "kuan",  "kuang", "kui",   "kun",   "kuo",   "la",    "lai",   "lan",   "lang",
+      "lao",   "le",    "lei",   "leng",  "li",    "lia",   "lian",  "liang", "liao",  "lie",   "lin",   "ling",  "liu",
+      "lo",    "long",  "lou",   "lu",    "luan",  "lue",   "lun",   "luo",   "lv",    "lve",   "m",     "ma",    "mai",
+      "man",   "mang",  "mao",   "me",    "mei",   "men",   "meng",  "mi",    "mian",  "miao",  "mie",   "min",   "ming",
+      "miu",   "mo",    "mou",   "mu",    "n",     "na",    "nai",   "nan",   "nang",  "nao",   "ne",    "nei",   "nen",
+      "neng",  "ng",    "ni",    "nian",  "niang", "niao",  "nie",   "nin",   "ning",  "niu",   "nong",  "nou",   "nu",
+      "nuan",  "nue",   "nuo",   "nv",    "nve",   "o",     "ou",    "pa",    "pai",   "pan",   "pang",  "pao",   "pei",
+      "pen",   "peng",  "pi",    "pian",  "piao",  "pie",   "pin",   "ping",  "po",    "pou",   "pu",    "qi",    "qia",
+      "qian",  "qiang", "qiao",  "qie",   "qin",   "qing",  "qiong", "qiu",   "qu",    "quan",  "que",   "qun",   "ran",
+      "rang",  "rao",   "re",    "ren",   "reng",  "ri",    "rong",  "rou",   "ru",    "rua",   "ruan",  "rui",   "run",
+      "ruo",   "sa",    "sai",   "san",   "sang",  "sao",   "se",    "sen",   "seng",  "sha",   "shai",  "shan",  "shang",
+      "shao",  "she",   "shei",  "shen",  "sheng", "shi",   "shou",  "shu",   "shua",  "shuai", "shuan", "shuang","shui",
+      "shun",  "shuo",  "si",    "song",  "sou",   "su",    "suan",  "sui",   "sun",   "suo",   "ta",    "tai",   "tan",
+      "tang",  "tao",   "te",    "teng",  "ti",    "tian",  "tiao",  "tie",   "ting",  "tong",  "tou",   "tu",    "tuan",
+      "tui",   "tun",   "tuo",   "wa",    "wai",   "wan",   "wang",  "wei",   "wen",   "weng",  "wo",    "wu",    "xi",
+      "xia",   "xian",  "xiang", "xiao",  "xie",   "xin",   "xing",  "xiong", "xiu",   "xu",    "xuan",  "xue",   "xun",
+      "ya",    "yan",   "yang",  "yao",   "ye",    "yi",    "yin",   "ying",  "yo",    "yong",  "you",   "yu",    "yuan",
+      "yue",   "yun",   "za",    "zai",   "zan",   "zang",  "zao",   "ze",    "zei",   "zen",   "zeng",  "zha",   "zhai",
+      "zhan",  "zhang", "zhao",  "zhe",   "zhei",  "zhen",  "zheng", "zhi",   "zhong", "zhou",  "zhu",   "zhua",  "zhuai",
+      "zhuan", "zhuang","zhui",  "zhun",  "zhuo",  "zi",    "zong",  "zou",   "zu",    "zuan",  "zui",   "zun",   "zuo",
+  };
+  return kSyllables;
+}
+
+/// 所有合法拼音音节的前缀集合（用于切分末尾未打完的不完整拼音片段，如 "zh" / "ti"）
+const std::unordered_set<std::string> &validPinyinPrefixes() {
+  static const std::unordered_set<std::string> kPrefixes = []() {
+    std::unordered_set<std::string> prefixes;
+    for (const auto &syl : validPinyinSyllables()) {
+      for (std::size_t len = 1; len <= syl.size(); ++len) {
+        prefixes.insert(syl.substr(0, len));
+      }
+    }
+    return prefixes;
+  }();
+  return kPrefixes;
+}
+
+/// 对不含分隔符的一段连续小写拼音串执行带回溯的最优正向最大匹配切分
+void segmentContiguousPinyin(const std::string &chunk, std::size_t chunkStartOffset,
+                             std::vector<std::string> *outSyllables, std::vector<std::size_t> *outEndOffsets) {
+  const std::size_t n = chunk.size();
+  if (n == 0) {
+    return;
+  }
+
+  const auto &syllables = validPinyinSyllables();
+  const auto &prefixes = validPinyinPrefixes();
+
+  struct DpCost {
+    int unmatched = std::numeric_limits<int>::max() / 4;
+    int trailingPrefix = 0;
+    int syllableCount = std::numeric_limits<int>::max() / 4;
+
+    bool operator<(const DpCost &other) const {
+      if (unmatched != other.unmatched) return unmatched < other.unmatched;
+      if (trailingPrefix != other.trailingPrefix) return trailingPrefix < other.trailingPrefix;
+      return syllableCount < other.syllableCount;
+    }
+  };
+
+  std::vector<DpCost> dp(n + 1);
+  std::vector<std::size_t> nextStep(n, 1);
+  dp[n] = DpCost{0, 0, 0};
+
+  for (std::size_t i = n; i-- > 0;) {
+    DpCost bestCost;
+    std::size_t bestLen = 1;
+    const std::size_t maxLen = std::min<std::size_t>(6, n - i);
+
+    // 1. 尝试合法完整音节（从最长到最短优先，确保相同代价时采用正向最大匹配）
+    for (std::size_t len = maxLen; len >= 1; --len) {
+      const std::string sub = chunk.substr(i, len);
+      if (syllables.count(sub) > 0) {
+        const DpCost &tail = dp[i + len];
+        const DpCost candidate{tail.unmatched, tail.trailingPrefix, 1 + tail.syllableCount};
+        if (candidate < bestCost) {
+          bestCost = candidate;
+          bestLen = len;
+        }
+      }
+    }
+
+    // 2. 允许尾部未完结前缀片段（如 "zh", "ch", "sh" 等），避免强拆前序已成音节
+    const std::size_t remLen = n - i;
+    if (remLen <= 6 && prefixes.count(chunk.substr(i, remLen)) > 0) {
+      const DpCost candidate{0, 1, 1};
+      if (candidate < bestCost) {
+        bestCost = candidate;
+        bestLen = remLen;
+      }
+    }
+
+    // 3. 兜底单字符步进（应对简拼如 "zg" 或生僻非法字母序列）
+    {
+      const DpCost &tail = dp[i + 1];
+      const DpCost fallback{1 + tail.unmatched, tail.trailingPrefix, 1 + tail.syllableCount};
+      if (fallback < bestCost) {
+        bestCost = fallback;
+        bestLen = 1;
+      }
+    }
+
+    dp[i] = bestCost;
+    nextStep[i] = bestLen;
+  }
+
+  std::size_t pos = 0;
+  while (pos < n) {
+    const std::size_t step = nextStep[pos];
+    outSyllables->push_back(chunk.substr(pos, step));
+    outEndOffsets->push_back(chunkStartOffset + pos + step);
+    pos += step;
+  }
+}
+
+/// 解析输入拼音串（支持 '\'' 显式分隔），输出切分音节及每个音节在 rawPinyin 中的结束字节偏移
+void segmentRawPinyin(const std::string &normalizedRaw, std::vector<std::string> *outSyllables,
+                      std::vector<std::size_t> *outEndOffsets, std::string *outCleanPinyin,
+                      std::string *outFormattedPreedit) {
+  outSyllables->clear();
+  outEndOffsets->clear();
+  outCleanPinyin->clear();
+  outFormattedPreedit->clear();
+
+  const std::size_t len = normalizedRaw.size();
+  std::size_t i = 0;
+  while (i < len) {
+    if (normalizedRaw[i] == '\'') {
+      // 将孤立或分隔的 '\'' 合并归入前一个音节消费区间，避免残留前导分隔符
+      if (!outEndOffsets->empty()) {
+        outEndOffsets->back() = i + 1;
+      }
+      ++i;
+      continue;
+    }
+
+    const std::size_t start = i;
+    while (i < len && normalizedRaw[i] != '\'') {
+      ++i;
+    }
+    const std::string chunk = normalizedRaw.substr(start, i - start);
+    *outCleanPinyin += chunk;
+    segmentContiguousPinyin(chunk, start, outSyllables, outEndOffsets);
+  }
+
+  for (std::size_t idx = 0; idx < outSyllables->size(); ++idx) {
+    if (idx > 0) {
+      outFormattedPreedit->push_back(' ');
+    }
+    *outFormattedPreedit += (*outSyllables)[idx];
+  }
+}
+
 }  // namespace
 
 FastCorrector::FastCorrector(std::vector<DictionaryEntry> entries, EnglishWordList commonEnglishWords)
@@ -277,5 +447,162 @@ PinyinLattice FastCorrector::buildLattice(const QString &rawInput) const {
 }
 
 QString FastCorrector::correct(const QString &rawInput) const { return buildLattice(rawInput).toDisplayText(); }
+
+ImeSegmentationResult FastCorrector::queryImePinyin(const std::string &rawPinyin, std::size_t maxCandidates) const {
+  ImeSegmentationResult result;
+  if (rawPinyin.empty() || maxCandidates == 0) {
+    return result;
+  }
+
+  std::string normalizedRaw;
+  normalizedRaw.reserve(rawPinyin.size());
+  for (const unsigned char ch : rawPinyin) {
+    normalizedRaw.push_back(static_cast<char>(std::tolower(ch)));
+  }
+
+  std::vector<std::size_t> syllableEndOffsets;
+  std::string cleanPinyin;
+  segmentRawPinyin(normalizedRaw, &result.syllables, &syllableEndOffsets, &cleanPinyin, &result.formattedPreedit);
+
+  if (cleanPinyin.empty() || result.syllables.empty()) {
+    result.candidates.push_back(ImeCandidate{normalizedRaw, normalizedRaw.size(), 1.0});
+    if (result.formattedPreedit.empty()) {
+      result.formattedPreedit = normalizedRaw;
+    }
+    return result;
+  }
+
+  std::unordered_set<std::string> seen;
+  const auto appendCandidate = [&](const std::string &surfaceForm, std::size_t matchedLength, double weight) {
+    if (result.candidates.size() >= maxCandidates || surfaceForm.empty()) {
+      return;
+    }
+    if (!seen.insert(surfaceForm).second) {
+      return;
+    }
+    result.candidates.push_back(ImeCandidate{surfaceForm, matchedLength, weight});
+  };
+
+  // 层级 1：整串精确全拼匹配（不经英文常用词表拦截）
+  for (const auto &hit : m_trie.queryExactFullPinyin(cleanPinyin, maxCandidates)) {
+    appendCandidate(hit.surfaceForm, normalizedRaw.size(), hit.weight);
+  }
+
+  // 层级 2：多音节贪心最长词合成整句候选（如 "wojintian" -> "我今天"）
+  if (result.syllables.size() >= 2) {
+    std::string combinedSurface;
+    double combinedWeight = 0.0;
+    bool combinedOk = true;
+    std::size_t idx = 0;
+
+    while (idx < result.syllables.size()) {
+      bool matchedPart = false;
+      for (std::size_t endIdx = result.syllables.size(); endIdx > idx; --endIdx) {
+        std::string subPinyin;
+        for (std::size_t k = idx; k < endIdx; ++k) {
+          subPinyin += result.syllables[k];
+        }
+        const auto exactHits = m_trie.queryExactFullPinyin(subPinyin, 1);
+        if (!exactHits.empty()) {
+          combinedSurface += exactHits.front().surfaceForm;
+          combinedWeight += exactHits.front().weight;
+          idx = endIdx;
+          matchedPart = true;
+          break;
+        }
+      }
+
+      if (!matchedPart) {
+        // 仅当未匹配音节位于末尾（用户正在输入最后一截未完结拼音，如 "wozh"）时才回退前缀/简拼；
+        // 中间出现非完整音节（如简拼 "zg"），放弃组词合成以让整串简拼优先命中
+        if (idx + 1 == result.syllables.size()) {
+          const std::string &single = result.syllables[idx];
+          const auto prefixHits = m_trie.queryByFullPinyin(single, 1);
+          if (!prefixHits.empty()) {
+            combinedSurface += prefixHits.front().surfaceForm;
+            combinedWeight += prefixHits.front().weight;
+            ++idx;
+            matchedPart = true;
+          } else if (single.size() <= 2) {
+            const auto abbrevHits = m_trie.queryExactAbbrev(single, 1);
+            if (!abbrevHits.empty()) {
+              combinedSurface += abbrevHits.front().surfaceForm;
+              combinedWeight += abbrevHits.front().weight;
+              ++idx;
+              matchedPart = true;
+            }
+          }
+        }
+      }
+
+      if (!matchedPart) {
+        combinedOk = false;
+        break;
+      }
+    }
+
+    if (combinedOk && !combinedSurface.empty()) {
+      appendCandidate(combinedSurface, normalizedRaw.size(), combinedWeight);
+    }
+  }
+
+  // 层级 3：整串简拼匹配（如 "zg" -> "这个"、"n" -> "你"）
+  if (cleanPinyin.size() <= 6) {
+    for (const auto &hit : m_trie.queryExactAbbrev(cleanPinyin, 20)) {
+      appendCandidate(hit.surfaceForm, normalizedRaw.size(), hit.weight);
+    }
+    if (cleanPinyin.size() == 1 && result.candidates.size() < 9) {
+      for (const auto &hit : m_trie.queryByAbbrev(cleanPinyin, 20)) {
+        appendCandidate(hit.surfaceForm, normalizedRaw.size(), hit.weight);
+      }
+    }
+  }
+
+  // 层级 4：多音节前缀词精确匹配（供步进选词消费前缀多音节词组）
+  if (result.syllables.size() >= 2) {
+    for (std::size_t k = result.syllables.size() - 1; k >= 2; --k) {
+      std::string prefixPinyin;
+      for (std::size_t i = 0; i < k; ++i) {
+        prefixPinyin += result.syllables[i];
+      }
+      const std::size_t matchedBytes = syllableEndOffsets[k - 1];
+      for (const auto &hit : m_trie.queryExactFullPinyin(prefixPinyin, 15)) {
+        appendCandidate(hit.surfaceForm, matchedBytes, hit.weight);
+      }
+    }
+  }
+
+  // 层级 5：首音节候选集（供单字精确/前缀/简拼及容错兜底）
+  const std::string &firstSyllable = result.syllables.front();
+  const std::size_t firstMatchedBytes = syllableEndOffsets.front();
+
+  for (const auto &hit : m_trie.queryExactFullPinyin(firstSyllable, maxCandidates)) {
+    appendCandidate(hit.surfaceForm, firstMatchedBytes, hit.weight);
+  }
+  for (const auto &hit : m_trie.queryByFullPinyin(firstSyllable, 20)) {
+    appendCandidate(hit.surfaceForm, firstMatchedBytes, hit.weight);
+  }
+  if (firstSyllable.size() <= 2 && firstSyllable != cleanPinyin) {
+    for (const auto &hit : m_trie.queryExactAbbrev(firstSyllable, 20)) {
+      appendCandidate(hit.surfaceForm, firstMatchedBytes, hit.weight);
+    }
+  }
+
+  if (result.candidates.empty() && result.syllables.size() == 1 && cleanPinyin.size() >= 3) {
+    auto fallback = editDistanceFallbackCandidates(cleanPinyin);
+    std::sort(fallback.begin(), fallback.end(),
+              [](const CandidateEntry &a, const CandidateEntry &b) { return a.rawWeight > b.rawWeight; });
+    for (const auto &entry : fallback) {
+      appendCandidate(entry.surfaceForm.toStdString(), normalizedRaw.size(), entry.rawWeight);
+    }
+  }
+
+  // 兜底：若完全无命中则原样保留
+  if (result.candidates.empty()) {
+    appendCandidate(cleanPinyin, normalizedRaw.size(), 1.0);
+  }
+
+  return result;
+}
 
 }  // namespace babel::fastpath
