@@ -1,0 +1,38 @@
+babel/CMakeLists.txt
+  h_6465a203f88bd5 108,110-115,117-122,127
+babel/main.cpp
+  h_6465a203f88bd5 8,10,125-134
+docs/macos-imkit-registration-and-troubleshooting.md
+  h_6465a203f88bd5 86,105-106,119,121,125,133-134,140,149,168-169,203,213,218,220-237,267,270
+macos/BabelInputMethod/Info.plist
+  h_6465a203f88bd5 9-12,14,44,60,63,86
+macos/BabelInputMethod/Logger.swift
+  h_6465a203f88bd5 6
+macos/BabelInputMethod/Resources/InfoPlist.strings
+  h_6465a203f88bd5 3
+macos/BabelInputMethod/Resources/en.lproj/InfoPlist.strings
+  h_6465a203f88bd5 3
+macos/BabelInputMethod/Resources/zh-Hans.lproj/InfoPlist.strings
+  h_6465a203f88bd5 3
+macos/BabelInputMethod/main.swift
+  h_6465a203f88bd5 14-15
+macos/build_and_install_imk.sh
+  h_6465a203f88bd5 18-30,82
+macos/cleanup_legacy_bundle.sh
+  h_6465a203f88bd5 1-93
+macos/generate_icons.swift
+  h_6465a203f88bd5 1-286
+macos/tis_register.swift
+  h_6465a203f88bd5 29,33-56,106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "845f2a9e57ada9f26146dab6385a811a53af2f3b",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
