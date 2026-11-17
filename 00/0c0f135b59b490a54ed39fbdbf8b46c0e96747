@@ -1,0 +1,24 @@
+babel/src/fastpath/PinyinLattice.cpp
+  h_6465a203f88bd5 3-5,10-66,127-129,134-135,139,143-144,146
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 79-87
+babel/src/logging/DaemonLogger.cpp
+  h_6465a203f88bd5 14-15,38-56,60-61,64-71
+babel/src/logging/DaemonLogger.h
+  h_6465a203f88bd5 11
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 11,337-341,365-368,487-489,790-792
+tests/fastpath/PinyinLatticeTest.cpp
+  h_6465a203f88bd5 97-98,108,222-294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "000c0f135b59b490a54ed39fbdbf8b46c0e96747",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
