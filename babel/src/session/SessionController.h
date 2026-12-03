@@ -89,6 +89,11 @@ class SessionController : public QObject {
       bool learningTipEnabled READ learningTipEnabled WRITE setLearningTipEnabled NOTIFY learningTipEnabledChanged)
   // 统一输入法与同屏工作台核心状态（Daemon IPC、主窗口测试台、独立快捷键浮窗共用同一状态机与 FastCorrector 管线）
   Q_PROPERTY(QVariantList currentCandidates READ currentCandidates NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(int currentCandidatePage READ currentCandidatePage NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(int totalCandidatePages READ totalCandidatePages NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(bool hasPreviousCandidatePage READ hasPreviousCandidatePage NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(bool hasNextCandidatePage READ hasNextCandidatePage NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(QString debugPreviewText READ debugPreviewText NOTIFY debugPreviewTextChanged)
   Q_PROPERTY(bool mainWindowVisible READ mainWindowVisible WRITE setMainWindowVisible NOTIFY mainWindowVisibleChanged)
   Q_PROPERTY(QString workbenchCommittedText READ workbenchCommittedText NOTIFY workbenchCommittedTextChanged)
   Q_PROPERTY(QStringList workbenchHistory READ workbenchHistory NOTIFY workbenchCommittedTextChanged)
@@ -175,15 +180,20 @@ class SessionController : public QObject {
   int candidatePageIndex() const;
   int candidateTotalPages() const;
 
-  /// 当前光标锚定词的 1–9 手动纠偏候选列表（供主窗口测试台与快捷键浮窗共用）
+  /// 当前光标锚定词的当前页 1–9 手动纠偏/英文补全候选列表（供工作台、浮窗与 IMKit 共用）
   QVariantList currentCandidates() const;
+  int currentCandidatePage() const;
+  int totalCandidatePages() const;
+  bool hasPreviousCandidatePage() const;
+  bool hasNextCandidatePage() const;
+  QString debugPreviewText() const { return m_debugPreviewText; }
 
   bool mainWindowVisible() const { return m_mainWindowVisible; }
   void setMainWindowVisible(bool visible);
   QString workbenchCommittedText() const { return m_workbenchCommittedText; }
   QStringList workbenchHistory() const { return m_workbenchHistory; }
 
-  /// 统一处理输入法按键事件（方案 A 整句混合缓冲模式）
+  /// 统一处理输入法按键事件（方案 A 整句混合缓冲模式，`` ` `` 引导拼音）
   babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
   /// 无状态导出当前 IMKit 整句组合态最新预览与候选快照（供 POLL_PREVIEW 异步刷新）
   babel::ipc::KeyDownResponsePayload pollImePreview() const;
@@ -191,8 +201,14 @@ class SessionController : public QObject {
  public slots:
   /// 每次击键或光标移动后由 QML 调用（cursorPosition < 0 时默认光标位于末尾）。
   Q_INVOKABLE void submitKeystrokes(const QString &text, int cursorPosition = -1);
-  /// 007 当前词手动纠偏选词：将锚定词替换为编号 `number`（1–9）对应的候选并回传替换后文本与光标
+  /// 011 非破坏性手动纠偏选词：将当前词位纠偏为当前页第 `number`（1–9）项候选，不改变原始输入框内容
   Q_INVOKABLE void selectCandidate(int number);
+  /// 切换至当前词候选上一页（`-` 键或点击左三角）
+  Q_INVOKABLE void previousCandidatePage();
+  /// 切换至当前词候选下一页（`=` 键或点击右三角）
+  Q_INVOKABLE void nextCandidatePage();
+  /// 两段式 Esc：候选栏非空时收起本次候选并返回 true；若候选栏已为空则返回 false
+  Q_INVOKABLE bool dismissCandidates();
   /// 响应 Dock 激活请求弹出并前置主窗口
   Q_INVOKABLE void requestShowMainWindow();
   /// 左侧内嵌测试台按回车确认：写剪贴板与已确认输出/历史区、清空输入草稿并保持主窗口打开
@@ -258,9 +274,11 @@ class SessionController : public QObject {
 
   /// 统一输入法预编辑或候选列表状态变化时发出
   void imeCompositionChanged();
-  /// 当前词 1–9 手动纠偏候选列表变化时发出
+  /// 当前词候选列表或页码状态变化时发出
   void currentCandidatesChanged();
-  /// `selectCandidate()` 完成后通知 QML 同步更新输入框文本与光标位置
+  /// 调试预览文本（原文叠加手动纠偏）变更时发出
+  void debugPreviewTextChanged();
+  /// 保留兼容信号（011 非破坏性选词不再修改原始输入框文本）
   void candidateReplacementReady(const QString &newText, int newCursorPosition);
   /// 主窗口可见性变化或 Dock 激活请求前置时发出
   void mainWindowVisibleChanged();
@@ -269,18 +287,14 @@ class SessionController : public QObject {
   void workbenchCommittedTextChanged();
 
  private:
-  struct ImeHistoryEntry {
-    std::string textAfter;
-    std::string textBefore;
-  };
-
   void clearImeBuffersOnly();
   void syncImeComposingPipeline();
-  void refreshImeCandidates();
   std::string resolveCurrentImePreviewText() const;
-  int totalImePages() const;
+  const babel::fastpath::PinyinLatticeCell *activeCandidateCell() const;
+  void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
+  void rebuildDebugPreviewText();
+  void refreshNormalizedAndSlowPath();
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
-  babel::ipc::KeyDownResponsePayload selectImeCandidateInPage(int indexInPage);
 
   void setState(FloatingSessionState next);
   void onSlowPathTriggered(const QString &inputSnapshot);
@@ -344,12 +358,15 @@ class SessionController : public QObject {
   /// 失败通知超过一次。
   bool m_hotkeyFailureNoticeShown = false;
 
-  // 统一输入法整句混合缓冲状态（方案 A：Daemon IPC）与主窗口工作台状态
+  // 统一输入法整句混合缓冲状态、词数组非破坏性纠偏状态与多页候选状态（工作台/浮窗/IMKit 共用）
   std::string m_imeComposingText;
-  std::vector<ImeHistoryEntry> m_imeHistoryStack;
-  std::vector<babel::fastpath::ImeCandidate> m_imeAllCandidates;
-  std::size_t m_imeTrailingWordStartByte = 0;
-  int m_imeCurrentPage = 0;
+  std::vector<QString> m_overrideTokens;
+  std::vector<QString> m_manualOverrides;
+  QString m_debugPreviewText;
+  int m_candidatePageIndex = 0;
+  bool m_candidatesDismissedByEsc = false;
+  QString m_lastCandidateText;
+  int m_lastAnchorTokenIndex = -1;
   bool m_mainWindowVisible = false;
   QString m_workbenchCommittedText;
   QStringList m_workbenchHistory;

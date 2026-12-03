@@ -24,11 +24,11 @@ std::string toLowerAscii(const std::string &input) {
   return out;
 }
 
-/// 近似匹配回退阈值：与 001 既有实现一致（FR-003 容错范围）。
+/// 近似匹配回退阈值：仅在显式开启 `enableProximityFallback` 时使用。
 constexpr double kMaxAcceptableDistance = 1.5;
 
-/// Top-K 候选规模上限（007/010 统一对齐为 9 个候选以匹配数字键 1–9）。
-constexpr std::size_t kTopKCandidates = 9;
+/// Top-K 候选规模上限（011 放宽至 90 条以支持多页翻页，每页展示 9 项）。
+constexpr std::size_t kTopKCandidates = 90;
 
 /// bugfix: english-word-pinyin-misdetection 候选方向 2 —— 编辑距离回退最小 token
 /// 长度：短于该长度的全字母 token（典型如单字母 "I"）不参与编辑距离模糊匹配。
@@ -250,14 +250,6 @@ std::optional<MultiSyllableCandidate> synthesizeMultiSyllableCandidate(
         combinedWeight += prefixHits.front().weight;
         ++idx;
         matchedPart = true;
-      } else if (single.size() <= 2) {
-        const auto abbrevHits = trie.queryExactAbbrev(single, 1);
-        if (!abbrevHits.empty()) {
-          combinedSurface += abbrevHits.front().surfaceForm;
-          combinedWeight += abbrevHits.front().weight;
-          ++idx;
-          matchedPart = true;
-        }
       }
     }
 
@@ -274,21 +266,24 @@ std::optional<MultiSyllableCandidate> synthesizeMultiSyllableCandidate(
 
 }  // namespace
 
-FastCorrector::FastCorrector(std::vector<DictionaryEntry> entries, EnglishWordList commonEnglishWords)
-    : m_entries(std::move(entries)), m_commonEnglishWords(std::move(commonEnglishWords)) {
+FastCorrector::FastCorrector(std::vector<DictionaryEntry> entries, EnglishWordList commonEnglishWords,
+                             FastCorrectorOptions options)
+    : m_entries(std::move(entries)),
+      m_commonEnglishWords(std::move(commonEnglishWords)),
+      m_options(options) {
   m_trie.build(m_entries);
-  for (std::size_t i = 0; i < m_entries.size(); ++i) {
-    if (!m_entries[i].pinyinFull.empty()) {
-      m_entriesByPinyinLength[m_entries[i].pinyinFull.size()].push_back(i);
+  if (m_options.enableProximityFallback) {
+    for (std::size_t i = 0; i < m_entries.size(); ++i) {
+      if (!m_entries[i].pinyinFull.empty()) {
+        m_entriesByPinyinLength[m_entries[i].pinyinFull.size()].push_back(i);
+      }
     }
-  }
-  // 按 frequencyWeight 降序排列每个长度桶内的下标：编辑距离回退命中 kMaxDpEvaluations
-  // 安全阀截断时，优先消耗评估预算于高频词条，最大化在有限 DP 调用次数内找到
-  // 高质量候选的概率（而非任由词库文件加载顺序决定评估优先级）。
-  for (auto &[length, indices] : m_entriesByPinyinLength) {
-    std::sort(indices.begin(), indices.end(), [this](std::size_t a, std::size_t b) {
-      return m_entries[a].frequencyWeight > m_entries[b].frequencyWeight;
-    });
+    // 按 frequencyWeight 降序排列每个长度桶内的下标，仅在启用邻近键位回退时使用。
+    for (auto &[length, indices] : m_entriesByPinyinLength) {
+      std::sort(indices.begin(), indices.end(), [this](std::size_t a, std::size_t b) {
+        return m_entries[a].frequencyWeight > m_entries[b].frequencyWeight;
+      });
+    }
   }
 }
 
@@ -402,159 +397,167 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
   cell.tokenIndex = tokenIndex;
   cell.originalToken = QString::fromStdString(token);
 
-  if (!looksLikeLatin(token)) {
-    // 非拼音 token（已是中文或含标点）：透传格位，恒为单候选，权重 1.0
-    CandidateEntry passthrough;
-    passthrough.surfaceForm = QString::fromStdString(token);
-    passthrough.rawWeight = 1.0;
-    passthrough.normalizedWeight = 1.0;
-    passthrough.source = CandidateEntry::Source::Passthrough;
-    cell.candidates = {std::move(passthrough)};
+  // 1) 检查是否以反引号 ` 引导且后续为有效 ASCII 拼音字母串（允许内部 '\'' 音节分隔符）
+  const bool hasBacktickPrefix = (token.size() >= 2 && token[0] == '`');
+  if (hasBacktickPrefix) {
+    std::string rawBody;
+    std::string cleanPinyin;
+    bool validPinyinChars = true;
+    for (std::size_t idx = 1; idx < token.size(); ++idx) {
+      const unsigned char ch = static_cast<unsigned char>(token[idx]);
+      if (std::isalpha(ch) != 0) {
+        const char lowerCh = static_cast<char>(std::tolower(ch));
+        rawBody.push_back(lowerCh);
+        cleanPinyin.push_back(lowerCh);
+      } else if (token[idx] == '\'') {
+        rawBody.push_back('\'');
+      } else {
+        validPinyinChars = false;
+        break;
+      }
+    }
+
+    if (validPinyinChars && !cleanPinyin.empty()) {
+      cell.isPinyinGuided = true;
+      std::vector<CandidateEntry> merged;
+      std::unordered_set<std::string> seen;
+
+      const auto appendPinyinCandidate = [&](const std::string &surfaceForm, double rawWeight,
+                                             CandidateEntry::Source source, bool lengthMismatch = false) {
+        if (merged.size() >= kTopKCandidates || surfaceForm.empty()) {
+          return;
+        }
+        if (!seen.insert(surfaceForm).second) {
+          return;
+        }
+        CandidateEntry c;
+        c.surfaceForm = QString::fromStdString(surfaceForm);
+        c.rawWeight = rawWeight;
+        c.source = source;
+        c.latinOriginLengthMismatch = lengthMismatch;
+        merged.push_back(std::move(c));
+      };
+
+      // 1a) 精确全拼匹配（最高优先级：确保单字/整词精确拼音排在首位不被前缀词淹没）
+      for (const auto &match : m_trie.queryExactFullPinyin(cleanPinyin, kTopKCandidates)) {
+        appendPinyinCandidate(match.surfaceForm, match.weight, CandidateEntry::Source::FullPinyinTrie, false);
+      }
+
+      // 1b) 无整词精确命中或需补充时的连打多音节精确切分合成（如 `wojintian -> 我今天、`buza -> 不咋）
+      if (cleanPinyin.size() >= 2 && merged.size() < kTopKCandidates) {
+        std::vector<std::string> syllables;
+        std::vector<std::size_t> endOffsets;
+        std::string parsedClean;
+        std::string formatted;
+        segmentRawPinyin(rawBody, &syllables, &endOffsets, &parsedClean, &formatted);
+        const auto &validSylls = validPinyinSyllables();
+        const bool allValidSyllables =
+            syllables.size() >= 2 &&
+            std::all_of(syllables.begin(), syllables.end(),
+                        [&validSylls](const std::string &syl) { return validSylls.count(syl) > 0; });
+        if (allValidSyllables) {
+          if (const auto combined = synthesizeMultiSyllableCandidate(m_trie, syllables, false)) {
+            appendPinyinCandidate(combined->surfaceForm, combined->weight, CandidateEntry::Source::FullPinyinTrie, false);
+          }
+        }
+      }
+
+      // 1c) 邻近键位编辑距离回退：默认关闭，仅当显式开启 enableProximityFallback 时补充
+      // （已禁止简拼：无论单字还是多音节词均须输入完整全拼）
+      if (m_options.enableProximityFallback && merged.size() < kTopKCandidates) {
+        auto fallback = editDistanceFallbackCandidates(cleanPinyin);
+        std::sort(fallback.begin(), fallback.end(),
+                  [](const CandidateEntry &a, const CandidateEntry &b) { return a.rawWeight > b.rawWeight; });
+        for (auto &c : fallback) {
+          if (merged.size() >= kTopKCandidates) {
+            break;
+          }
+          const std::string key = c.surfaceForm.toStdString();
+          if (seen.insert(key).second) {
+            merged.push_back(std::move(c));
+          }
+        }
+      }
+
+      // 1e) 若无任何精确拼音命中：保留剥离 ` 后的原文本（Passthrough，避免弹出垃圾候选）
+      if (merged.empty()) {
+        CandidateEntry passthrough;
+        passthrough.surfaceForm = QString::fromStdString(token.substr(1));
+        passthrough.rawWeight = 1.0;
+        passthrough.normalizedWeight = 1.0;
+        passthrough.source = CandidateEntry::Source::Passthrough;
+        cell.candidates = {std::move(passthrough)};
+        return cell;
+      }
+
+      double sum = 0.0;
+      for (const auto &c : merged) {
+        sum += c.rawWeight;
+      }
+      if (sum <= 0.0) {
+        sum = 1.0;
+      }
+      for (auto &c : merged) {
+        c.normalizedWeight = c.rawWeight / sum;
+      }
+      cell.candidates = std::move(merged);
+      return cell;
+    }
+  }
+
+  // 2) 未以反引号引导的纯英文字母词：仅保留英文身份，按配置默认提供英文拼写补全，绝不触发中文拼音检索
+  if (!hasBacktickPrefix && looksLikeLatin(token)) {
+    const std::string lowerToken = toLowerAscii(token);
+    std::vector<CandidateEntry> merged;
+    std::unordered_set<std::string> seen;
+
+    CandidateEntry primary;
+    primary.surfaceForm = QString::fromStdString(token);
+    const bool inWordList = m_commonEnglishWords.contains(lowerToken);
+    primary.rawWeight = inWordList ? std::max(1000.0, m_commonEnglishWords.wordWeight(lowerToken)) : 1.0;
+    primary.source =
+        inWordList ? CandidateEntry::Source::EnglishWordListPassthrough : CandidateEntry::Source::Passthrough;
+    seen.insert(token);
+    seen.insert(lowerToken);
+    merged.push_back(std::move(primary));
+
+    if (m_options.enableEnglishCandidates && enablePrefixPrediction && lowerToken.size() >= 2) {
+      for (const auto &match : m_commonEnglishWords.queryByPrefix(lowerToken, kTopKCandidates)) {
+        if (merged.size() >= kTopKCandidates) {
+          break;
+        }
+        if (!seen.insert(match.word).second) {
+          continue;
+        }
+        CandidateEntry enPrefix;
+        enPrefix.surfaceForm = QString::fromStdString(match.word);
+        enPrefix.rawWeight = std::max(1.0, match.weight);
+        enPrefix.source = CandidateEntry::Source::EnglishPrefixTrie;
+        merged.push_back(std::move(enPrefix));
+      }
+    }
+
+    double sum = 0.0;
+    for (const auto &c : merged) {
+      sum += c.rawWeight;
+    }
+    if (sum <= 0.0) {
+      sum = 1.0;
+    }
+    for (auto &c : merged) {
+      c.normalizedWeight = c.rawWeight / sum;
+    }
+    cell.candidates = std::move(merged);
     return cell;
   }
 
-  const std::string lowerToken = toLowerAscii(token);
-  std::vector<CandidateEntry> merged;
-  std::unordered_set<std::string> seen;
-
-  // 0) 精确英文常用词命中：取消短路逻辑，保留原大小写形式并参与与拼音候选的混合合并
-  if (m_commonEnglishWords.contains(lowerToken)) {
-    CandidateEntry enExact;
-    enExact.surfaceForm = QString::fromStdString(token);
-    enExact.rawWeight = std::max(1.0, m_commonEnglishWords.wordWeight(lowerToken));
-    enExact.source = CandidateEntry::Source::EnglishWordListPassthrough;
-    seen.insert(token);
-    seen.insert(lowerToken);
-    merged.push_back(std::move(enExact));
-  }
-
-  // 0b) 英文前缀联想（光标所在词且长度 >= 2 时触发）
-  if (enablePrefixPrediction && lowerToken.size() >= 2) {
-    for (const auto &match : m_commonEnglishWords.queryByPrefix(lowerToken, kTopKCandidates)) {
-      if (!seen.insert(match.word).second) {
-        continue;
-      }
-      CandidateEntry enPrefix;
-      enPrefix.surfaceForm = QString::fromStdString(match.word);
-      enPrefix.rawWeight = std::max(1.0, match.weight);
-      enPrefix.source = CandidateEntry::Source::EnglishPrefixTrie;
-      merged.push_back(std::move(enPrefix));
-    }
-  }
-
-  // 1) 全拼 Trie 命中（前缀联想分支放宽溢出深度至 kMaxPrefixPredictionOverreach）
-  const std::size_t pinyinOverreach = enablePrefixPrediction && lowerToken.size() >= 2
-                                          ? PinyinTrie::kMaxPrefixPredictionOverreach
-                                          : PinyinTrie::kMaxFullPinyinPrefixOverreach;
-  for (const auto &match : m_trie.queryByFullPinyin(lowerToken, kTopKCandidates, pinyinOverreach)) {
-    if (!seen.insert(match.surfaceForm).second) {
-      continue;
-    }
-    CandidateEntry c;
-    c.surfaceForm = QString::fromStdString(match.surfaceForm);
-    c.rawWeight = match.weight;
-    c.source = CandidateEntry::Source::FullPinyinTrie;
-    c.latinOriginLengthMismatch = !match.exactLengthMatch;
-    merged.push_back(std::move(c));
-  }
-
-  // 1b) 无整词精确命中时的连打多音节词组合成（如 "wojintian" -> "我今天"、"zhege" -> "这个"）
-  if (lowerToken.size() >= 2 && m_trie.queryExactFullPinyin(lowerToken, 1).empty()) {
-    std::vector<std::string> syllables;
-    std::vector<std::size_t> endOffsets;
-    segmentContiguousPinyin(lowerToken, 0, &syllables, &endOffsets);
-    const auto &validSylls = validPinyinSyllables();
-    const bool allValidSyllables =
-        syllables.size() >= 2 &&
-        std::all_of(syllables.begin(), syllables.end(),
-                    [&validSylls](const std::string &syl) { return validSylls.count(syl) > 0; });
-    if (allValidSyllables) {
-      if (const auto combined = synthesizeMultiSyllableCandidate(m_trie, syllables, false)) {
-        if (seen.insert(combined->surfaceForm).second) {
-          CandidateEntry c;
-          c.surfaceForm = QString::fromStdString(combined->surfaceForm);
-          c.rawWeight = combined->weight;
-          c.source = CandidateEntry::Source::FullPinyinTrie;
-          merged.push_back(std::move(c));
-        }
-      }
-    }
-  }
-
-  // 2) 简拼命中（token 较短，典型为首字母串，如 "zg" -> "这个"）
-  if (lowerToken.size() <= 4) {
-    for (const auto &match : m_trie.queryByAbbrev(lowerToken, kTopKCandidates)) {
-      if (!seen.insert(match.surfaceForm).second) {
-        continue;
-      }
-      CandidateEntry c;
-      c.surfaceForm = QString::fromStdString(match.surfaceForm);
-      c.rawWeight = match.weight;
-      c.source = CandidateEntry::Source::AbbrevTrie;
-      merged.push_back(std::move(c));
-    }
-  }
-
-  // 3) 编辑距离近似匹配回退：仅当 Trie 全拼/简拼命中不足 Top-K 时才补充触发
-  //    （合并而非仅取单一最优解，取代 001 correctToken() "任一来源命中即返回
-  //    单值" 的提前截断逻辑）。真实词库规模下（research.md §1，数十万词条）
-  //    若对每个 token 无条件触发编辑距离搜索：① 性能不可接受（即便已按长度
-  //    分桶剪枝）；② 会把大量与原拼音实际无关、仅因候选词本身极高频而在
-  //    "距离惩罚后权重"上意外反超真实 Trie 精确命中的噪声词注入候选集合，
-  //    显著劣化 Lattice 候选质量（SC-001 语义正确率）。故严格延续 001
-  //    "优先信任 Trie 精确/前缀命中，仅在其命中不足时才回退近似匹配"的既定
-  //    优先级语义，仅将"回退单值"扩展为"回退补足多候选"。
-  if (merged.size() < kTopKCandidates) {
-    for (auto &c : editDistanceFallbackCandidates(lowerToken)) {
-      const std::string key = c.surfaceForm.toStdString();
-      if (!seen.insert(key).second) {
-        continue;
-      }
-      merged.push_back(std::move(c));
-    }
-  }
-
-  if (merged.empty()) {
-    // 无任何命中：原样保留用户输入，避免丢失用户输入（延续 001 既有行为）。
-    CandidateEntry c;
-    c.surfaceForm = QString::fromStdString(token);
-    c.rawWeight = 1.0;
-    c.source = CandidateEntry::Source::EditDistanceFallback;
-    merged.push_back(std::move(c));
-  }
-
-  // 按 rawWeight 降序排列，并将最佳英文候选（精确命中优先于前缀联想）置顶在编号 1，再截断 Top-K=9
-  std::sort(merged.begin(), merged.end(),
-            [](const CandidateEntry &a, const CandidateEntry &b) { return a.rawWeight > b.rawWeight; });
-  auto bestEnglishIt = merged.end();
-  for (auto it = merged.begin(); it != merged.end(); ++it) {
-    if (it->source == CandidateEntry::Source::EnglishWordListPassthrough) {
-      bestEnglishIt = it;
-      break;
-    }
-    if (it->source == CandidateEntry::Source::EnglishPrefixTrie && bestEnglishIt == merged.end()) {
-      bestEnglishIt = it;
-    }
-  }
-  if (bestEnglishIt != merged.end() && bestEnglishIt != merged.begin()) {
-    std::rotate(merged.begin(), bestEnglishIt, bestEnglishIt + 1);
-  }
-
-  if (merged.size() > kTopKCandidates) {
-    merged.resize(kTopKCandidates);
-  }
-  double sum = 0.0;
-  for (const auto &c : merged) {
-    sum += c.rawWeight;
-  }
-  if (sum <= 0.0) {
-    sum = 1.0;
-  }
-  for (auto &c : merged) {
-    c.normalizedWeight = c.rawWeight / sum;
-  }
-
-  cell.candidates = std::move(merged);
+  // 3) 非英文/非拼音 token（已有中文、数字、半/全角标点、孤立 ` 等）：原样透传，恒为单候选
+  CandidateEntry passthrough;
+  passthrough.surfaceForm = QString::fromStdString(token);
+  passthrough.rawWeight = 1.0;
+  passthrough.normalizedWeight = 1.0;
+  passthrough.source = CandidateEntry::Source::Passthrough;
+  cell.candidates = {std::move(passthrough)};
   return cell;
 }
 
@@ -589,7 +592,11 @@ PinyinLattice FastCorrector::buildLattice(const QString &rawInput, int cursorPos
       continue;
     }
     const int start = i;
-    while (i < len && !rawInput[i].isSpace() && !isWordBoundaryDelimiter(rawInput[i])) {
+    if (ch == QLatin1Char('`')) {
+      ++i;
+    }
+    while (i < len && !rawInput[i].isSpace() && !isWordBoundaryDelimiter(rawInput[i]) &&
+           rawInput[i] != QLatin1Char('`')) {
       ++i;
     }
     TokenSpan span;
@@ -676,19 +683,7 @@ ImeSegmentationResult FastCorrector::queryImePinyin(const std::string &rawPinyin
     appendCandidate(combined->surfaceForm, normalizedRaw.size(), combined->weight);
   }
 
-  // 层级 3：整串简拼匹配（如 "zg" -> "这个"、"n" -> "你"）
-  if (cleanPinyin.size() <= 6) {
-    for (const auto &hit : m_trie.queryExactAbbrev(cleanPinyin, 20)) {
-      appendCandidate(hit.surfaceForm, normalizedRaw.size(), hit.weight);
-    }
-    if (cleanPinyin.size() == 1 && result.candidates.size() < 9) {
-      for (const auto &hit : m_trie.queryByAbbrev(cleanPinyin, 20)) {
-        appendCandidate(hit.surfaceForm, normalizedRaw.size(), hit.weight);
-      }
-    }
-  }
-
-  // 层级 4：多音节前缀词精确匹配（供步进选词消费前缀多音节词组）
+  // 层级 3：多音节前缀词精确匹配（供步进选词消费前缀多音节词组）
   if (result.syllables.size() >= 2) {
     for (std::size_t k = result.syllables.size() - 1; k >= 2; --k) {
       std::string prefixPinyin;
@@ -702,7 +697,7 @@ ImeSegmentationResult FastCorrector::queryImePinyin(const std::string &rawPinyin
     }
   }
 
-  // 层级 5：首音节候选集（供单字精确/前缀/简拼及容错兜底）
+  // 层级 4：首音节精确/前缀全拼候选集（已禁止简拼）
   const std::string &firstSyllable = result.syllables.front();
   const std::size_t firstMatchedBytes = syllableEndOffsets.front();
 
@@ -712,13 +707,9 @@ ImeSegmentationResult FastCorrector::queryImePinyin(const std::string &rawPinyin
   for (const auto &hit : m_trie.queryByFullPinyin(firstSyllable, 20)) {
     appendCandidate(hit.surfaceForm, firstMatchedBytes, hit.weight);
   }
-  if (firstSyllable.size() <= 2 && firstSyllable != cleanPinyin) {
-    for (const auto &hit : m_trie.queryExactAbbrev(firstSyllable, 20)) {
-      appendCandidate(hit.surfaceForm, firstMatchedBytes, hit.weight);
-    }
-  }
 
-  if (result.candidates.empty() && result.syllables.size() == 1 && cleanPinyin.size() >= 3) {
+  if (m_options.enableProximityFallback && result.candidates.empty() && result.syllables.size() == 1 &&
+      cleanPinyin.size() >= 3) {
     auto fallback = editDistanceFallbackCandidates(cleanPinyin);
     std::sort(fallback.begin(), fallback.end(),
               [](const CandidateEntry &a, const CandidateEntry &b) { return a.rawWeight > b.rawWeight; });

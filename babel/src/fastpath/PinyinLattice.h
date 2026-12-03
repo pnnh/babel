@@ -45,9 +45,11 @@ struct PinyinLatticeCell {
   int tokenIndex = 0;        ///< 格位在原始输入中的序号（从 0 开始）
   int tokenStart = 0;        ///< 该 token 在原始输入中的起始 UTF-16 偏移（含）
   int tokenEnd = 0;          ///< 该 token 在原始输入中的结束 UTF-16 偏移（不含）
-  QString originalToken;     ///< 用户原始击键产生的该 token 文本
-  /// 按 `rawWeight` 降序排列、已截断至 Top-K=9（research.md §5.4）的候选列表；
-  /// `originalToken` 非拼音（透传格位）时恒为长度 1 的列表，`source = Passthrough`。
+  QString originalToken;     ///< 用户原始击键产生的该 token 文本（含前导反引号（如有））
+  bool isPinyinGuided = false;  ///< 该词是否以 `` ` `` 反引号引导进入精确拼音路径
+  QString manualOverride;       ///< 非空时表示用户手动选定的纠偏词形，直接覆盖快/慢流输出
+  /// 按 `rawWeight` 降序排列、已截断至多页候选上限（默认 90）的候选列表；
+  /// `originalToken` 为标点/数字等非词位时恒为长度 1 的列表，`source = Passthrough`。
   std::vector<CandidateEntry> candidates;
 
   /// 派生字段：候选数 >= 2 即视为存在真实歧义（`candidates.size() >= 2`）。

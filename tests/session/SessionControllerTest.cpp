@@ -790,45 +790,112 @@ TEST(SessionControllerTest, WorkbenchMainWindowVisibilityAndActivationRequestWor
 TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInHiddenWorkbenchState) {
   SessionController controller;
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
-      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"hen"})));
+      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today", "todays"})));
   controller.setMainWindowVisible(true);
   ASSERT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
 
-  QString replacedText;
-  int replacedCursor = -1;
-  QObject::connect(&controller, &SessionController::candidateReplacementReady,
-                   [&replacedText, &replacedCursor](const QString &t, int pos) {
-                     replacedText = t;
-                     replacedCursor = pos;
-                   });
-
-  controller.submitKeystrokes(QStringLiteral("hen"), 3);
+  controller.submitKeystrokes(QStringLiteral("I `hen"), 6);
   EXPECT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "hen");
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "I `hen");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "I很");
 
-  const QVariantList cands = controller.currentCandidates();
-  ASSERT_GE(cands.size(), 2);
-  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("number")).toInt(), 1);
-  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "hen");
+  // 对英文前缀 "tod" 验证英文补全候选与非破坏性选词
+  controller.submitKeystrokes(QStringLiteral("I tod `hen"), 5);
+  const QVariantList enCands = controller.currentCandidates();
+  ASSERT_GE(enCands.size(), 2);
+  EXPECT_EQ(enCands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "tod");
+  EXPECT_EQ(enCands[1].toMap().value(QStringLiteral("text")).toString().toStdString(), "today");
 
-  int chineseHenNumber = -1;
-  for (const auto &v : cands) {
-    const auto map = v.toMap();
-    if (map.value(QStringLiteral("text")).toString() == QStringLiteral("很")) {
-      chineseHenNumber = map.value(QStringLiteral("number")).toInt();
+  // 选中第 2 项 "today"：原文保持 "I tod `hen"，调试预览与快流均更新为 "today"
+  controller.selectCandidate(2);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "I today `hen");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "I today很");
+}
+
+TEST(SessionControllerTest, NonDestructiveOverrideAlignsHeadTailAndClearsEditedWord) {
+  SessionController controller;
+  std::vector<babel::fastpath::DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
+  entries.push_back({0, "在", "zai", "z", 500.0});
+  entries.push_back({0, "杂", "za", "z", 200.0});
+  entries.push_back({0, "咋", "za", "z", 100.0});
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      entries, babel::fastpath::EnglishWordList::fromWords({"I", "today", "actually"})));
+
+  // 输入带反引号拼音的混输句并定位光标到 `za 末尾
+  const QString input = QStringLiteral("I today `bu `za");
+  controller.submitKeystrokes(input, static_cast<int>(input.size()));
+  const auto zaCands = controller.currentCandidates();
+  ASSERT_GE(zaCands.size(), 2);
+  int zaNumber = -1;
+  for (const auto &v : zaCands) {
+    if (v.toMap().value(QStringLiteral("text")).toString() == QStringLiteral("咋")) {
+      zaNumber = v.toMap().value(QStringLiteral("number")).toInt();
       break;
     }
   }
-  ASSERT_GE(chineseHenNumber, 2);
+  ASSERT_GE(zaNumber, 2);
 
-  controller.selectCandidate(chineseHenNumber);
-  EXPECT_EQ(replacedText.toStdString(), "很 ");
-  EXPECT_EQ(replacedCursor, 2);
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很");
+  controller.selectCandidate(zaNumber);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "I today `bu 咋");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "I today不咋");
 
-  // 紧接着续打下一拼音词，混输管线继续生效
-  controller.submitKeystrokes(QStringLiteral("很 hao"), 5);
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很好");
+  // 在句首插入新词 "actually "：通过首尾对齐，原本对 "`za" 的手动纠偏 "咋" 仍应保留，不发生下标错位
+  const QString inserted = QStringLiteral("actually I today `bu `za");
+  controller.submitKeystrokes(inserted, 9);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "actually I today `bu 咋");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "actually I today不咋");
+
+  // 修改已纠偏词本身（"`za" -> "`zai"）：该词纠偏记录立即清除
+  const QString edited = QStringLiteral("actually I today `bu `zai");
+  controller.submitKeystrokes(edited, static_cast<int>(edited.size()));
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "actually I today `bu `zai");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "actually I today不在");
+}
+
+TEST(SessionControllerTest, CandidatePaginationMinusEqualsAndTwoStageEscapeWork) {
+  SessionController controller;
+  std::vector<babel::fastpath::DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
+  const std::vector<std::string> zaChars = {
+      "杂", "咋", "砸", "扎", "咱", "匝", "咂", "拶", "臜", "桚", "鉔", "偺",
+  };
+  double w = 200.0;
+  for (const auto &ch : zaChars) {
+    entries.push_back({0, ch, "za", "z", w});
+    w -= 10.0;
+  }
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(entries));
+
+  controller.submitKeystrokes(QStringLiteral("`za"), 3);
+  EXPECT_EQ(controller.currentCandidatePage(), 0);
+  EXPECT_EQ(controller.totalCandidatePages(), 2);
+  EXPECT_FALSE(controller.hasPreviousCandidatePage());
+  EXPECT_TRUE(controller.hasNextCandidatePage());
+  ASSERT_EQ(controller.currentCandidates().size(), 9);
+
+  // 翻到第 2 页并验证边界保护
+  controller.nextCandidatePage();
+  EXPECT_EQ(controller.currentCandidatePage(), 1);
+  EXPECT_TRUE(controller.hasPreviousCandidatePage());
+  EXPECT_FALSE(controller.hasNextCandidatePage());
+  ASSERT_EQ(controller.currentCandidates().size(), 3);
+  EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "桚");
+
+  controller.nextCandidatePage();  // 越界保护
+  EXPECT_EQ(controller.currentCandidatePage(), 1);
+
+  controller.previousCandidatePage();
+  EXPECT_EQ(controller.currentCandidatePage(), 0);
+
+  // 两段式 Esc：首次收起候选栏返回 true；再次调用返回 false；续打字符自动恢复候选
+  EXPECT_TRUE(controller.dismissCandidates());
+  EXPECT_TRUE(controller.currentCandidates().isEmpty());
+  EXPECT_EQ(controller.totalCandidatePages(), 0);
+  EXPECT_FALSE(controller.dismissCandidates());
+
+  controller.submitKeystrokes(QStringLiteral("`za "), 4);
+  EXPECT_TRUE(controller.currentCandidates().isEmpty());
+  controller.submitKeystrokes(QStringLiteral("`za `hao"), 8);
+  EXPECT_FALSE(controller.currentCandidates().isEmpty());
 }
 
 TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWithoutPaste) {
@@ -841,15 +908,16 @@ TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWitho
   controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
   controller.setPasteInjector(std::make_unique<RecordingPasteInjector>(&log, InjectionOutcome::Succeeded));
 
-  controller.submitKeystrokes(QStringLiteral("wo today"), 8);
+  controller.submitKeystrokes(QStringLiteral("`wo today"), 9);
   controller.confirmWorkbench();
 
-  // 主窗口保持打开、不触发跨应用模拟粘贴，写入剪贴板与历史区并清空输入草稿
+  // 主窗口保持打开、不触发跨应用模拟粘贴，写入剪贴板与历史区并清空输入草稿与调试预览
   EXPECT_TRUE(controller.mainWindowVisible());
   EXPECT_EQ(controller.workbenchCommittedText().toStdString(), "我today");
   ASSERT_EQ(controller.workbenchHistory().size(), 1);
   EXPECT_EQ(controller.workbenchHistory().first().toStdString(), "我today");
   EXPECT_TRUE(controller.rawInputSlotText().isEmpty());
+  EXPECT_TRUE(controller.debugPreviewText().isEmpty());
   ASSERT_EQ(log.size(), 1u);
   EXPECT_EQ(log[0], "clipboard:我today");
 

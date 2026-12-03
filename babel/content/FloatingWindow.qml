@@ -24,13 +24,6 @@ Window {
         function onSessionClosed(reason) {
             floatingWindow.visible = false;
         }
-        function onCandidateReplacementReady(newText, newCursorPosition) {
-            if (floatingWindow.visible) {
-                rawInput.text = newText;
-                rawInput.cursorPosition = newCursorPosition;
-                rawInput.forceActiveFocus();
-            }
-        }
     }
 
     Rectangle {
@@ -87,38 +80,92 @@ Window {
 
                 TextInput {
                     id: rawInput
+                    property bool sanitizingInput: false
+
+                    function sanitizePrintableAscii(rawText) {
+                        let out = "";
+                        for (let i = 0; i < rawText.length; ++i) {
+                            const code = rawText.charCodeAt(i);
+                            if (code >= 0x20 && code <= 0x7E) {
+                                out += rawText.charAt(i);
+                            }
+                        }
+                        return out;
+                    }
+
                     anchors.fill: parent
                     anchors.margins: 8
                     color: "white"
                     font.pixelSize: 16
                     focus: true
+                    inputMethodHints: Qt.ImhLatinOnly
+
+                    // 拦截右键弹出上下文粘贴菜单
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onPressed: (mouse) => { mouse.accepted = true; }
+                        onClicked: (mouse) => { mouse.accepted = true; }
+                    }
+
                     Keys.onPressed: (event) => {
+                        if (event.matches(StandardKey.Paste)) {
+                            event.accepted = true;
+                            return;
+                        }
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             SessionController.confirm();
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Escape) {
-                            SessionController.cancel();
                             event.accepted = true;
+                            if (!SessionController.dismissCandidates()) {
+                                SessionController.cancel();
+                            }
                         } else if (SessionController.currentCandidates.length > 0
-                                   && event.modifiers === Qt.NoModifier
-                                   && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
-                            const num = event.key - Qt.Key_0;
-                            if (num <= SessionController.currentCandidates.length) {
-                                SessionController.selectCandidate(num);
+                                   && event.modifiers === Qt.NoModifier) {
+                            if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                                const num = event.key - Qt.Key_0;
+                                if (num <= SessionController.currentCandidates.length) {
+                                    SessionController.selectCandidate(num);
+                                    event.accepted = true;
+                                }
+                            } else if (event.key === Qt.Key_Minus) {
+                                SessionController.previousCandidatePage();
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Equal) {
+                                SessionController.nextCandidatePage();
                                 event.accepted = true;
                             }
                         }
                     }
-                    onTextEdited: SessionController.submitKeystrokes(text, cursorPosition)
-                    onCursorPositionChanged: {
+                    onTextChanged: {
+                        if (sanitizingInput) {
+                            return;
+                        }
+                        const sanitized = sanitizePrintableAscii(text);
+                        if (sanitized !== text) {
+                            const prevCursor = cursorPosition;
+                            const removedBeforeCursor = text.slice(0, prevCursor).length
+                                - sanitizePrintableAscii(text.slice(0, prevCursor)).length;
+                            sanitizingInput = true;
+                            text = sanitized;
+                            cursorPosition = Math.max(0, Math.min(sanitized.length,
+                                                                  prevCursor - removedBeforeCursor));
+                            sanitizingInput = false;
+                        }
                         if (floatingWindow.visible && !SessionController.settingsVisible) {
+                            SessionController.submitKeystrokes(text, cursorPosition);
+                        }
+                    }
+                    onCursorPositionChanged: {
+                        if (!sanitizingInput && floatingWindow.visible && !SessionController.settingsVisible) {
                             SessionController.submitKeystrokes(text, cursorPosition);
                         }
                     }
                 }
             }
 
-            // 007 当前词 1–9 手动纠偏竖排候选列表
+            // 当前词 1–9 手动纠偏竖排候选列表（带 -/= 左右翻页小三角指示）
             Rectangle {
                 width: parent.width
                 visible: SessionController.currentCandidates.length > 0
@@ -128,10 +175,64 @@ Window {
                 radius: 4
                 implicitHeight: candidateColumn.implicitHeight + 8
 
+                Rectangle {
+                    id: floatPrevPageArrow
+                    width: visible ? 22 : 0
+                    anchors.left: parent.left
+                    anchors.leftMargin: visible ? 4 : 0
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.topMargin: 4
+                    anchors.bottomMargin: 4
+                    visible: SessionController.hasPreviousCandidatePage
+                    radius: 3
+                    color: "#2b303b"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "◀"
+                        color: "#8ab4f8"
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            SessionController.previousCandidatePage();
+                            rawInput.forceActiveFocus();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: floatNextPageArrow
+                    width: visible ? 22 : 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: visible ? 4 : 0
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.topMargin: 4
+                    anchors.bottomMargin: 4
+                    visible: SessionController.hasNextCandidatePage
+                    radius: 3
+                    color: "#2b303b"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "▶"
+                        color: "#8ab4f8"
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            SessionController.nextCandidatePage();
+                            rawInput.forceActiveFocus();
+                        }
+                    }
+                }
+
                 Column {
                     id: candidateColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
+                    anchors.left: floatPrevPageArrow.right
+                    anchors.right: floatNextPageArrow.left
                     anchors.top: parent.top
                     anchors.margins: 4
                     spacing: 2

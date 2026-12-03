@@ -34,15 +34,6 @@ QtObject {
                 mainWindow.requestActivate()
                 workbenchInput.forceActiveFocus()
             }
-            function onCandidateReplacementReady(newText, newCursorPosition) {
-                if (!floatingWindow.visible) {
-                    workbenchInput.updatingFromController = true
-                    workbenchInput.text = newText
-                    workbenchInput.cursorPosition = newCursorPosition
-                    workbenchInput.updatingFromController = false
-                    workbenchInput.forceActiveFocus()
-                }
-            }
         }
 
         Row {
@@ -63,7 +54,7 @@ QtObject {
                 Column {
                     anchors.fill: parent
                     anchors.margins: 14
-                    spacing: 10
+                    spacing: 8
 
                     Row {
                         width: parent.width
@@ -76,16 +67,16 @@ QtObject {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Enter 确认复制并继续 · 1–9 纠偏当前词 · ⌘⌥Space 全局浮窗"
+                            text: "Enter 确认 · ` 引导拼音 · 1–9 选词 · -/= 翻页 · Esc 收起"
                             color: "#8e94a0"
                             font.pixelSize: 11
                         }
                     }
 
-                    // 原始混杂输入槽
+                    // 原始混杂输入槽（禁止中文与粘贴，仅允许英文字母、数字与半角符号）
                     Rectangle {
                         width: parent.width
-                        height: 82
+                        height: 70
                         color: "#1a1b1e"
                         border.color: workbenchInput.activeFocus ? "#4a90e2" : "#3a3d45"
                         border.width: 1
@@ -96,14 +87,25 @@ QtObject {
                             anchors.top: parent.top
                             anchors.margins: 10
                             visible: workbenchInput.text.length === 0
-                            text: "试试输入：wo today bushi very e 或 hen happy，按 1–9 选词，回车确认…"
+                            text: "试试输入：I today `bu `za `xiang `chi `fan（1–9 选词，-/= 翻页，Enter 确认）"
                             color: "#666b75"
-                            font.pixelSize: 14
+                            font.pixelSize: 13
                         }
 
                         TextEdit {
                             id: workbenchInput
                             property bool updatingFromController: false
+
+                            function sanitizePrintableAscii(rawText) {
+                                let out = ""
+                                for (let i = 0; i < rawText.length; ++i) {
+                                    const code = rawText.charCodeAt(i)
+                                    if (code >= 0x20 && code <= 0x7E) {
+                                        out += rawText.charAt(i)
+                                    }
+                                }
+                                return out
+                            }
 
                             anchors.fill: parent
                             anchors.margins: 10
@@ -111,11 +113,32 @@ QtObject {
                             font.pixelSize: 15
                             wrapMode: TextEdit.Wrap
                             focus: true
+                            inputMethodHints: Qt.ImhLatinOnly
+
+                            // 拦截右键弹出上下文粘贴菜单
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onPressed: (mouse) => { mouse.accepted = true }
+                                onClicked: (mouse) => { mouse.accepted = true }
+                            }
 
                             onTextChanged: {
-                                if (!updatingFromController) {
-                                    SessionController.submitKeystrokes(text, cursorPosition)
+                                if (updatingFromController) {
+                                    return
                                 }
+                                const sanitized = sanitizePrintableAscii(text)
+                                if (sanitized !== text) {
+                                    const prevCursor = cursorPosition
+                                    const removedBeforeCursor = text.slice(0, prevCursor).length
+                                        - sanitizePrintableAscii(text.slice(0, prevCursor)).length
+                                    updatingFromController = true
+                                    text = sanitized
+                                    cursorPosition = Math.max(0, Math.min(sanitized.length,
+                                                                          prevCursor - removedBeforeCursor))
+                                    updatingFromController = false
+                                }
+                                SessionController.submitKeystrokes(text, cursorPosition)
                             }
                             onCursorPositionChanged: {
                                 if (!updatingFromController && mainWindow.visible && !floatingWindow.visible) {
@@ -124,6 +147,10 @@ QtObject {
                             }
 
                             Keys.onPressed: (event) => {
+                                if (event.matches(StandardKey.Paste)) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                     event.accepted = true
                                     SessionController.confirmWorkbench()
@@ -133,39 +160,120 @@ QtObject {
                                     forceActiveFocus()
                                 } else if (event.key === Qt.Key_Escape) {
                                     event.accepted = true
+                                    if (SessionController.dismissCandidates()) {
+                                        return
+                                    }
                                     updatingFromController = true
                                     clear()
                                     updatingFromController = false
                                     SessionController.submitKeystrokes("", 0)
                                 } else if (SessionController.currentCandidates.length > 0
-                                           && event.modifiers === Qt.NoModifier
-                                           && event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
-                                    const num = event.key - Qt.Key_0
-                                    if (num <= SessionController.currentCandidates.length) {
+                                           && event.modifiers === Qt.NoModifier) {
+                                    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                                        const num = event.key - Qt.Key_0
+                                        if (num <= SessionController.currentCandidates.length) {
+                                            event.accepted = true
+                                            SessionController.selectCandidate(num)
+                                        }
+                                    } else if (event.key === Qt.Key_Minus) {
                                         event.accepted = true
-                                        SessionController.selectCandidate(num)
+                                        SessionController.previousCandidatePage()
+                                    } else if (event.key === Qt.Key_Equal) {
+                                        event.accepted = true
+                                        SessionController.nextCandidatePage()
                                     }
                                 }
                             }
                         }
                     }
 
-                    // 当前词 1–9 手动纠偏候选栏
+                    // 常驻当前词 1–9 手动纠偏候选栏（带左右三角翻页指示，空态显示占位提示）
                     Rectangle {
                         width: parent.width
-                        visible: SessionController.currentCandidates.length > 0
                         color: "#1f232b"
-                        border.color: "#4a90e2"
+                        border.color: SessionController.currentCandidates.length > 0 ? "#4a90e2" : "#343740"
                         border.width: 1
                         radius: 6
-                        implicitHeight: workbenchCandFlow.implicitHeight + 12
+                        implicitHeight: Math.max(36, (SessionController.currentCandidates.length > 0
+                                                      ? workbenchCandFlow.implicitHeight : emptyCandHint.implicitHeight) + 12)
+
+                        Rectangle {
+                            id: prevPageArrow
+                            width: visible ? 22 : 0
+                            anchors.left: parent.left
+                            anchors.leftMargin: visible ? 6 : 0
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.topMargin: 6
+                            anchors.bottomMargin: 6
+                            visible: SessionController.hasPreviousCandidatePage
+                            radius: 4
+                            color: "#2b303b"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "◀"
+                                color: "#8ab4f8"
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    SessionController.previousCandidatePage()
+                                    workbenchInput.forceActiveFocus()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            id: nextPageArrow
+                            width: visible ? 22 : 0
+                            anchors.right: parent.right
+                            anchors.rightMargin: visible ? 6 : 0
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.topMargin: 6
+                            anchors.bottomMargin: 6
+                            visible: SessionController.hasNextCandidatePage
+                            radius: 4
+                            color: "#2b303b"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "▶"
+                                color: "#8ab4f8"
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    SessionController.nextCandidatePage()
+                                    workbenchInput.forceActiveFocus()
+                                }
+                            }
+                        }
+
+                        Text {
+                            id: emptyCandHint
+                            anchors.left: prevPageArrow.right
+                            anchors.right: nextPageArrow.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            visible: SessionController.currentCandidates.length === 0
+                            color: "#6b7280"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            text: "候选栏：输入英文触发拼写补全，或以 ` 引导精确拼音（1–9 选词 · -/= 翻页 · Esc 收起）"
+                        }
 
                         Flow {
                             id: workbenchCandFlow
-                            anchors.left: parent.left
-                            anchors.right: parent.right
+                            anchors.left: prevPageArrow.right
+                            anchors.right: nextPageArrow.left
                             anchors.top: parent.top
-                            anchors.margins: 6
+                            anchors.topMargin: 6
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            visible: SessionController.currentCandidates.length > 0
                             spacing: 6
 
                             Repeater {
@@ -193,6 +301,35 @@ QtObject {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // 常驻调试预览栏：展示原始输入按词叠加手动纠偏后的混合句结果
+                    Column {
+                        width: parent.width
+                        spacing: 4
+                        Text {
+                            text: "调试预览"
+                            color: "#9aa3b2"
+                            font.pixelSize: 12
+                        }
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: Math.max(34, debugPreviewTextItem.implicitHeight + 12)
+                            color: "#1c1e22"
+                            border.color: "#2e313a"
+                            border.width: 1
+                            radius: 5
+                            Text {
+                                id: debugPreviewTextItem
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                wrapMode: Text.WordWrap
+                                color: SessionController.debugPreviewText.length > 0 ? "#f0c674" : "#6b7280"
+                                font.pixelSize: 13
+                                text: SessionController.debugPreviewText.length > 0
+                                      ? SessionController.debugPreviewText : "（等待输入或手动纠偏…）"
                             }
                         }
                     }
@@ -244,7 +381,7 @@ QtObject {
                         }
                         Rectangle {
                             width: parent.width
-                            height: 74
+                            height: 62
                             color: "#1c1e22"
                             radius: 5
                             Text {

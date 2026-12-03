@@ -162,9 +162,15 @@ public final class CandidatePanel {
         }
 
         if hasCandidates {
+            if pageIndex > 0 {
+                candidateStackView.addArrangedSubview(makePageArrowView(symbol: "◀"))
+            }
             for (index, word) in candidates.enumerated() {
                 let itemView = makeCandidateItemView(index: index + 1, word: word, isHighlighted: index == 0)
                 candidateStackView.addArrangedSubview(itemView)
+            }
+            if totalPages > 1 && pageIndex + 1 < totalPages {
+                candidateStackView.addArrangedSubview(makePageArrowView(symbol: "▶"))
             }
 
             if totalPages > 1 {
@@ -248,6 +254,14 @@ public final class CandidatePanel {
             label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
         ])
         return container
+    }
+
+    private func makePageArrowView(symbol: String) -> NSView {
+        let label = NSTextField(labelWithString: symbol)
+        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = NSColor.controlAccentColor
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return label
     }
 
     private func computeOrigin(for panelSize: NSSize, anchorRect: NSRect) -> NSPoint {

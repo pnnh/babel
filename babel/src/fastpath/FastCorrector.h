@@ -26,33 +26,37 @@ struct ImeSegmentationResult {
   std::vector<ImeCandidate> candidates;  ///< 排序去重后的候选词列表（支持多页翻页）
 };
 
+/// 快流候选生成策略选项（011-backtick-pinyin-candidate-ux）。
+struct FastCorrectorOptions {
+  bool enableProximityFallback = false;  ///< 是否启用邻近键位编辑距离回退容错（默认关闭）
+  bool enableEnglishCandidates = true;   ///< 未加反引号的普通英文词是否默认提供拼写补全候选（默认开启）
+};
+
 /// 快流统一入口（research.md §2 自研选型）：击键 → 规整化候选文本 / 多候选格
 /// （002-lattice-dict-model-switch 新增 `buildLattice()`）。
-/// 对外行为：编辑距离前缀索引思路 + 拼音/简拼 Trie 查询 + QWERTY 键位邻近加权，
-/// 目标端到端延迟 <15ms（FR-003/SC-002）。全程纯内存计算，不依赖网络。
-///
-/// 实现说明（内部细节，供维护参考）：近似匹配回退按 `pinyinFull` 长度分桶
-/// （`m_entriesByPinyinLength`），结合"长度差超过可接受阈值时编辑距离下界必然
-/// 超限"的数学性质做无损剪枝，避免真实词库规模（数十万条）下对全量词条逐一计
-/// 算编辑距离动态规划（research.md §1 已核实的体量）。
+/// 对外行为：精确全拼 / 连打多音节匹配（反引号 `` ` `` 引导）+ 英文拼写补全
+/// （默认开启）+ 可选 QWERTY 键位邻近容错（默认关闭），目标端到端延迟 <15ms。
 class FastCorrector {
  public:
-  /// `commonEnglishWords` 为 bugfix: english-word-pinyin-misdetection 新增的高
-  /// 频英文常用词表（候选方向 1），默认空（不拦截任何词，保持既有行为/既有测试
-  /// 不受影响）；生产环境由 `SessionController` 加载随包分发的词表后传入（见
-  /// `babel/src/fastpath/EnglishWordList.h`）。
+  /// `commonEnglishWords` 为高频英文常用词表（随包分发）；`options` 控制邻近
+  /// 键位容错（默认关闭）及未引导英文拼写补全（默认开启）。
   explicit FastCorrector(std::vector<DictionaryEntry> entries = builtinSeedDictionary(),
-                         EnglishWordList commonEnglishWords = EnglishWordList());
+                         EnglishWordList commonEnglishWords = EnglishWordList(),
+                         FastCorrectorOptions options = {});
+
+  const FastCorrectorOptions &options() const { return m_options; }
 
   /// 将原始击键文本（中英拼音混排）规整化为候选展示文本。
   /// 002-lattice-dict-model-switch：实现改为 `buildLattice(rawInput).toDisplayText()`
   /// 的薄封装，对外签名/行为保持向后兼容（data-model.md §1）。
   QString correct(const QString &rawInput) const;
 
-  /// 按 007 三态分词规则（空白、半/全角分隔标点、词字符）逐 token 构建拼音候选格序列，
-  /// 记录每个格位的 UTF-16 偏移 [tokenStart, tokenEnd) 并计算光标锚定的 `currentTokenIndex`。
-  /// 命中英文词表的词格位取消短路拦截，保留最佳英文候选置顶并与全拼/简拼/连打多音节/
-  /// 编辑距离候选合并排序，截断 Top-K=9。`cursorPosition >= 0` 时对当前光标词启用前缀联想。
+  /// 按三态分词规则（空白、半/全角分隔标点、反引号 `` ` `` 引导起始、词字符）逐 token
+  /// 构建拼音/英文候选格序列，记录每个格位的 UTF-16 偏移 [tokenStart, tokenEnd) 并计算
+  /// 光标锚定的 `currentTokenIndex`。
+  /// - 以 `` ` `` 引导的拼音词：仅走精确全拼与连打多音节切分（默认关闭邻近容错与前缀溢出）；
+  /// - 未以 `` ` `` 引导的纯英文词：保留原词并按需附带英文拼写补全候选，不触发中文拼音检索。
+  /// 单格位候选上限放宽至 90 条以支持多页翻页。
   PinyinLattice buildLattice(const QString &rawInput, int cursorPosition = -1) const;
 
   /// 判断字符是否为词边界分隔符（空白或指定的半角/全角标点，排除 `-`/`_`/`＿`）。
@@ -73,8 +77,9 @@ class FastCorrector {
   /// 距离回退时按长度差做无损剪枝（仅性能优化，不改变候选匹配结果）。
   std::unordered_map<std::size_t, std::vector<std::size_t>> m_entriesByPinyinLength;
   /// bugfix: english-word-pinyin-misdetection 候选方向 1 —— 高频英文常用词表，
-  /// `looksLikeLatin()` 判定为真之后、进入拼音匹配管线之前优先查询。
+  /// `looksLikeLatin()` 判定为真且未加反引号引导时用于拼写补全。
   EnglishWordList m_commonEnglishWords;
+  FastCorrectorOptions m_options;
 };
 
 }  // namespace babel::fastpath

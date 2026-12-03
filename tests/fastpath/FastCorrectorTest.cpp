@@ -8,13 +8,13 @@
 
 using babel::fastpath::EnglishWordList;
 using babel::fastpath::FastCorrector;
+using babel::fastpath::FastCorrectorOptions;
 
-// T015 [US1]：中英拼音混排样例的编辑距离纠错正确性 + 目标延迟 <15ms 基准
-// （对应 FR-003/SC-002）。先写测试，期望在 FastCorrector 实现完成前处于 FAIL 状态。
+// T015 [US1]：中英混排（`` ` `` 引导拼音 + 英文透传/补全）正确性与延迟基准
 
 TEST(FastCorrectorTest, CorrectsMixedPinyinDraftToChinese) {
   FastCorrector corrector;
-  const QString result = corrector.correct(QStringLiteral("wo xiang shuo zhege idea hen hao"));
+  const QString result = corrector.correct(QStringLiteral("`wo `xiang `shuo `zhege idea `hen `hao"));
   EXPECT_EQ(result.toStdString(), std::string("我想说这个idea很好"));
 }
 
@@ -24,51 +24,47 @@ TEST(FastCorrectorTest, KeepsUnrecognizedTokenUnchanged) {
   EXPECT_EQ(result.toStdString(), std::string("qzxxxxxxxxxxx"));
 }
 
-TEST(FastCorrectorTest, KeyboardProximityToleratesTypo) {
-  // 'q' 与 'a' 为 QWERTY 物理相邻键位：误触 "hqo"（意图 "hao"）应仍以更低编辑
-  // 距离权重纠正为 "好"，验证 KeyboardProximityMap 的邻近加权生效（FR-003）。
-  FastCorrector corrector;
-  const QString result = corrector.correct(QStringLiteral("hqo"));
-  EXPECT_EQ(result.toStdString(), std::string("好"));
+TEST(FastCorrectorTest, ProximityFallbackDisabledByDefaultAndWorksWhenEnabled) {
+  // 011：邻近键位编辑距离纠偏默认关闭，"hqo" 不再被猜测为汉字；显式开启时仍保留回退能力
+  FastCorrector defaultCorrector;
+  EXPECT_EQ(defaultCorrector.correct(QStringLiteral("`hqo")).toStdString(), std::string("hqo"));
+
+  FastCorrectorOptions enabledOpts;
+  enabledOpts.enableProximityFallback = true;
+  FastCorrector enabledCorrector(babel::fastpath::builtinSeedDictionary(), EnglishWordList(), enabledOpts);
+  EXPECT_EQ(enabledCorrector.correct(QStringLiteral("`hqo")).toStdString(), std::string("好"));
 }
 
 TEST(FastCorrectorTest, EndToEndLatencyIsReasonablyFast) {
   FastCorrector corrector;
   const auto start = std::chrono::steady_clock::now();
-  corrector.correct(QStringLiteral("wo xiang shuo zhege idea hen hao"));
+  corrector.correct(QStringLiteral("`wo `xiang `shuo `zhege idea `hen `hao"));
   const auto elapsed = std::chrono::steady_clock::now() - start;
-  // 目标 <15ms（FR-003/SC-002）；沙箱/CI 环境调度抖动较大，单元测试阈值放宽至
-  // 50ms 以避免环境噪声导致误报，严格的延迟基准验证见 quickstart.md 场景一。
   EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 50);
 }
 
-// T015 [US2]：FastCorrector::buildLattice() —— 同一拼音片段产出多候选而非唯一
-// 锁定（research.md §5.2，data-model.md §1），既有 correct() 经 toDisplayText()
-// 派生仍保持向后兼容。
-
 TEST(FastCorrectorTest, BuildLatticeProducesMultipleCandidatesForAmbiguousSyllable) {
-  // "hao" 在内置种子词典中至少对应 "好"；额外补充同音候选 "号"/"豪" 以构造歧义。
   using babel::fastpath::DictionaryEntry;
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
   entries.push_back({0, "号", "hao", "h", 60.0});
   entries.push_back({0, "豪", "hao", "h", 40.0});
   FastCorrector corrector(entries);
 
-  const auto lattice = corrector.buildLattice(QStringLiteral("hao"));
+  const auto lattice = corrector.buildLattice(QStringLiteral("`hao"));
   ASSERT_EQ(lattice.cells.size(), 1u);
   const auto &cell = lattice.cells.front();
+  EXPECT_TRUE(cell.isPinyinGuided);
   EXPECT_TRUE(cell.isAmbiguous());
   EXPECT_GE(cell.candidates.size(), 3u);
-  // 候选按 rawWeight 降序排列，"好"(100) 权重最高应排在首位。
   EXPECT_EQ(cell.candidates.front().surfaceForm.toStdString(), std::string("好"));
 }
 
-TEST(FastCorrectorTest, BuildLatticeCandidatesMergeTrieAndEditDistanceFallbackSources) {
+TEST(FastCorrectorTest, BuildLatticeCandidatesUseEditDistanceFallbackOnlyWhenEnabled) {
   using babel::fastpath::CandidateEntry;
-  FastCorrector corrector;
-  // "hqo"（键位邻近误触 "hao"）：全拼 Trie 精确命中为空，应落入编辑距离回退，
-  // 候选来源标记为 EditDistanceFallback。
-  const auto lattice = corrector.buildLattice(QStringLiteral("hqo"));
+  FastCorrectorOptions opts;
+  opts.enableProximityFallback = true;
+  FastCorrector corrector(babel::fastpath::builtinSeedDictionary(), EnglishWordList(), opts);
+  const auto lattice = corrector.buildLattice(QStringLiteral("`hqo"));
   ASSERT_EQ(lattice.cells.size(), 1u);
   ASSERT_FALSE(lattice.cells.front().candidates.empty());
   EXPECT_EQ(lattice.cells.front().candidates.front().source, CandidateEntry::Source::EditDistanceFallback);
@@ -86,30 +82,31 @@ TEST(FastCorrectorTest, BuildLatticePassthroughForNonPinyinToken) {
 
 TEST(FastCorrectorTest, CorrectRemainsBackwardCompatibleViaToDisplayText) {
   FastCorrector corrector;
-  const QString viaCorrect = corrector.correct(QStringLiteral("wo xiang shuo zhege idea hen hao"));
-  const QString viaLattice = corrector.buildLattice(QStringLiteral("wo xiang shuo zhege idea hen hao")).toDisplayText();
+  const QString viaCorrect = corrector.correct(QStringLiteral("`wo `xiang `shuo `zhege idea `hen `hao"));
+  const QString viaLattice =
+      corrector.buildLattice(QStringLiteral("`wo `xiang `shuo `zhege idea `hen `hao")).toDisplayText();
   EXPECT_EQ(viaCorrect, viaLattice);
 }
 
-// bugfix: english-word-pinyin-misdetection —— 合法英文单词被误判为走音拼音并
-// 替换为无关汉字。候选方向 1（词表提前拦截）+ 方向 2（阈值收紧）+ 方向 4
-// （纵深防御）的回归覆盖，详见 `.specify/bugs/english-word-pinyin-misdetection/`。
+// 011：不加反引号 ` 的英文单词绝对不触发拼音检索；英文补全默认开启
 
-TEST(FastCorrectorTest, EnglishWordListInterceptsCommonWordBeforePinyinPipeline) {
+TEST(FastCorrectorTest, EnglishWordWithoutBacktickNeverProducesChineseCandidates) {
   using babel::fastpath::CandidateEntry;
   using babel::fastpath::DictionaryEntry;
-  // 007/010 统一混合输入契约：命中英文词表的词格位取消短路拦截，保留英文候选置顶（编号 1），
-  // 同时保留后端拼音候选（供数字键 2–9 手动纠偏）。
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
   entries.push_back({0, "万台", "wantai", "wt", 100.0});
-  FastCorrector corrector(entries, EnglishWordList::fromWords({"want"}));
+  entries.push_back({0, "万", "want", "w", 100.0});
+  FastCorrector corrector(entries, EnglishWordList::fromWords({"want", "wanted"}));
 
   const auto lattice = corrector.buildLattice(QStringLiteral("want"), 4);
   ASSERT_EQ(lattice.cells.size(), 1u);
   const auto &cell = lattice.cells.front();
-  ASSERT_GE(cell.candidates.size(), 2u);
-  EXPECT_EQ(cell.candidates.front().surfaceForm.toStdString(), std::string("want"));
-  EXPECT_EQ(cell.candidates.front().source, CandidateEntry::Source::EnglishWordListPassthrough);
+  EXPECT_FALSE(cell.isPinyinGuided);
+  ASSERT_EQ(cell.candidates.size(), 2u);
+  EXPECT_EQ(cell.candidates[0].surfaceForm.toStdString(), std::string("want"));
+  EXPECT_EQ(cell.candidates[0].source, CandidateEntry::Source::EnglishWordListPassthrough);
+  EXPECT_EQ(cell.candidates[1].surfaceForm.toStdString(), std::string("wanted"));
+  EXPECT_EQ(cell.candidates[1].source, CandidateEntry::Source::EnglishPrefixTrie);
   EXPECT_EQ(corrector.correct(QStringLiteral("want")).toStdString(), std::string("want"));
 }
 
@@ -120,21 +117,16 @@ TEST(FastCorrectorTest, EnglishWordListLookupIsCaseInsensitive) {
   EXPECT_EQ(lattice.cells.front().candidates.front().surfaceForm.toStdString(), std::string("Meeting"));
 }
 
-TEST(FastCorrectorTest, EmptyEnglishWordListDoesNotInterceptAnything) {
-  // 默认构造的 EnglishWordList 为空集合：未传入词表时行为与此前完全一致（既有
-  // 测试/既有召回率不受影响）。
+TEST(FastCorrectorTest, EmptyEnglishWordListDoesNotConvertUnbacktickedTokensToChinese) {
   FastCorrector corrector;
-  const QString result = corrector.correct(QStringLiteral("wo xiang shuo zhege idea hen hao"));
+  const QString result = corrector.correct(QStringLiteral("`wo `xiang `shuo `zhege idea `hen `hao"));
   EXPECT_EQ(result.toStdString(), std::string("我想说这个idea很好"));
+  // 未加反引号的 "hen" 保持英文原样
+  EXPECT_EQ(corrector.correct(QStringLiteral("hen")).toStdString(), std::string("hen"));
 }
 
-TEST(FastCorrectorTest, EditDistanceFallbackSkipsSingleLetterTokens) {
-  using babel::fastpath::CandidateEntry;
+TEST(FastCorrectorTest, SingleLetterEnglishTokenIsPreservedUnchanged) {
   using babel::fastpath::DictionaryEntry;
-  // 构造会与单字母 "I" 发生编辑距离"巧合"碰撞的词条（模拟 assessment.md 确认
-  // 的 I→级 根因：词库中单字拼音 "ji"/"e" 等与 "I" 编辑距离很近）。新增的最小
-  // token 长度校验应使 "I"（长度 1）完全不参与编辑距离回退，merged 为空后原
-  // 样保留。
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
   entries.push_back({0, "级", "ji", "j", 100.0});
   entries.push_back({0, "哦", "e", "e", 100.0});
@@ -147,24 +139,43 @@ TEST(FastCorrectorTest, EditDistanceFallbackSkipsSingleLetterTokens) {
   EXPECT_EQ(cell.candidates.front().surfaceForm.toStdString(), std::string("I"));
 }
 
-TEST(FastCorrectorTest, PinyinTrieOverreachMatchIsMarkedAsLatinOriginLengthMismatch) {
-  using babel::fastpath::CandidateEntry;
+TEST(FastCorrectorTest, BacktickGuidedPinyinPrioritizesExactMatchOverPrefixNoiseAndAllowsMultiPage) {
   using babel::fastpath::DictionaryEntry;
-  // 未命中词表时（如本词条未加入 EnglishWordList），"want" 仍可能命中 Trie 前
-  // 缀溢出候选（取决于溢出上限）；此处构造溢出量恰好在允许范围内
-  // （"want"(4) 对 "wanted"(6)，溢出 2，默认上限 1 会拒绝——故改用溢出量 1 的
-  // "wants"(5)）验证该候选被标记 `latinOriginLengthMismatch=true`，供
-  // PinyinLattice 纵深防御识别。
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
-  entries.push_back({0, "万茨", "wants", "wc", 100.0});
-  FastCorrector corrector(entries);
+  // 构造高频前缀溢出词 zai/zao 及简拼双字词 "障碍"(za)、"今天"(jt)，验证一律禁止简拼与前缀溢出污染
+  entries.push_back({0, "在", "zai", "z", 5000.0});
+  entries.push_back({0, "早", "zao", "z", 4000.0});
+  entries.push_back({0, "障碍", "zhangai", "za", 6000.0});
+  entries.push_back({0, "阻碍", "zuai", "za", 5500.0});
+  entries.push_back({0, "今天", "jintian", "jt", 3000.0});
+  entries.push_back({0, "咋", "za", "z", 300.0});
+  const std::vector<std::string> zaChars = {
+      "杂", "砸", "扎", "咱", "匝", "咂", "拶", "臜", "桚", "鉔", "偺",
+  };
+  double w = 250.0;
+  for (const auto &ch : zaChars) {
+    entries.push_back({0, ch, "za", "z", w});
+    w -= 10.0;
+  }
+  FastCorrector corrector(entries, EnglishWordList::fromWords({"zap"}));
 
-  const auto lattice = corrector.buildLattice(QStringLiteral("want"));
+  const auto lattice = corrector.buildLattice(QStringLiteral("`za"), 3);
   ASSERT_EQ(lattice.cells.size(), 1u);
   const auto &cell = lattice.cells.front();
-  ASSERT_FALSE(cell.candidates.empty());
-  EXPECT_EQ(cell.candidates.front().source, CandidateEntry::Source::FullPinyinTrie);
-  EXPECT_TRUE(cell.candidates.front().latinOriginLengthMismatch);
+  EXPECT_TRUE(cell.isPinyinGuided);
+  ASSERT_GE(cell.candidates.size(), 12u);
+  EXPECT_EQ(cell.candidates.front().surfaceForm.toStdString(), std::string("咋"));
+  for (const auto &cand : cell.candidates) {
+    EXPECT_NE(cand.surfaceForm.toStdString(), std::string("在"));
+    EXPECT_NE(cand.surfaceForm.toStdString(), std::string("早"));
+    EXPECT_NE(cand.surfaceForm.toStdString(), std::string("障碍"));
+    EXPECT_NE(cand.surfaceForm.toStdString(), std::string("阻碍"));
+    EXPECT_NE(cand.surfaceForm.toStdString(), std::string("zap"));
+  }
+
+  // 简拼 "`jt" 已禁止，仅精确全拼 "`jintian" 可命中 "今天"
+  EXPECT_EQ(corrector.correct(QStringLiteral("`jt")).toStdString(), std::string("jt"));
+  EXPECT_EQ(corrector.correct(QStringLiteral("`jintian")).toStdString(), std::string("今天"));
 }
 
 TEST(FastCorrectorTest, IsWordBoundaryDelimiterRecognizesPunctuationExceptHyphenAndUnderscore) {
@@ -178,34 +189,38 @@ TEST(FastCorrectorTest, IsWordBoundaryDelimiterRecognizesPunctuationExceptHyphen
   EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar('a')));
 }
 
-TEST(FastCorrectorTest, BuildLatticeThreeStateTokenizerRecordsOffsetsAndAnchor) {
-  FastCorrector corrector(babel::fastpath::builtinSeedDictionary(), EnglishWordList::fromWords({"hen"}));
-  const QString input = QStringLiteral("hen, wo");
-  const auto lattice = corrector.buildLattice(input, 3);  // 光标紧贴 ',' 左侧，应优先锚定 "hen"
+TEST(FastCorrectorTest, BuildLatticeThreeStateTokenizerSplitsOnBacktickAndIsolatedBacktickPassthrough) {
+  FastCorrector corrector(babel::fastpath::builtinSeedDictionary(), EnglishWordList::fromWords({"hen", "hence"}));
+  const QString input = QStringLiteral("hen, `wo");
+  const auto lattice = corrector.buildLattice(input, 3);  // 光标紧贴 ',' 左侧，锚定 "hen"
 
   ASSERT_EQ(lattice.cells.size(), 3u);
   EXPECT_EQ(lattice.cells[0].originalToken.toStdString(), "hen");
+  EXPECT_FALSE(lattice.cells[0].isPinyinGuided);
   EXPECT_EQ(lattice.cells[0].tokenStart, 0);
   EXPECT_EQ(lattice.cells[0].tokenEnd, 3);
   EXPECT_EQ(lattice.cells[1].originalToken.toStdString(), ",");
-  EXPECT_EQ(lattice.cells[1].tokenStart, 3);
-  EXPECT_EQ(lattice.cells[1].tokenEnd, 4);
-  EXPECT_EQ(lattice.cells[2].originalToken.toStdString(), "wo");
-  EXPECT_EQ(lattice.cells[2].tokenStart, 5);
-  EXPECT_EQ(lattice.cells[2].tokenEnd, 7);
+  EXPECT_EQ(lattice.cells[2].originalToken.toStdString(), "`wo");
+  EXPECT_TRUE(lattice.cells[2].isPinyinGuided);
   EXPECT_EQ(lattice.currentTokenIndex, 0);
 
-  // 第 0 个格位 "hen" 同时具备英文置顶与拼音候选 "很"
+  // 未引导英文词只保留英文及英文补全，不出现汉字 "很"
   ASSERT_GE(lattice.cells[0].candidates.size(), 2u);
   EXPECT_EQ(lattice.cells[0].candidates[0].surfaceForm.toStdString(), "hen");
-  bool hasChineseHen = false;
+  EXPECT_EQ(lattice.cells[0].candidates[1].surfaceForm.toStdString(), "hence");
   for (const auto &c : lattice.cells[0].candidates) {
-    if (c.surfaceForm == QStringLiteral("很")) {
-      hasChineseHen = true;
-      break;
-    }
+    EXPECT_NE(c.surfaceForm.toStdString(), "很");
   }
-  EXPECT_TRUE(hasChineseHen);
+
+  // 紧邻反引号切分与孤立反引号边界
+  const auto splitLattice = corrector.buildLattice(QStringLiteral("today`bu `"), 8);
+  ASSERT_EQ(splitLattice.cells.size(), 3u);
+  EXPECT_EQ(splitLattice.cells[0].originalToken.toStdString(), "today");
+  EXPECT_FALSE(splitLattice.cells[0].isPinyinGuided);
+  EXPECT_EQ(splitLattice.cells[1].originalToken.toStdString(), "`bu");
+  EXPECT_TRUE(splitLattice.cells[1].isPinyinGuided);
+  EXPECT_EQ(splitLattice.cells[2].originalToken.toStdString(), "`");
+  EXPECT_FALSE(splitLattice.cells[2].isPinyinGuided);
 }
 
 TEST(FastCorrectorTest, PrefixCompletionAndMultiSyllableSynthesisWork) {
@@ -215,15 +230,18 @@ TEST(FastCorrectorTest, PrefixCompletionAndMultiSyllableSynthesisWork) {
   entries.push_back({0, "今天", "jintian", "jt", 180.0});
   FastCorrector corrector(entries, EnglishWordList::fromWords({"the", "that", "this"}));
 
-  // 光标位于末尾 2 字母 "th" 处应启用英文前缀补全并置顶最高频词 "the"
+  // 光标位于末尾 2 字母 "th"：保留原串 "th" 为首位，同时提供英文补全候选 "the"
   const auto prefixLattice = corrector.buildLattice(QStringLiteral("wo th"), 5);
   ASSERT_EQ(prefixLattice.cells.size(), 2u);
   EXPECT_EQ(prefixLattice.currentTokenIndex, 1);
-  EXPECT_EQ(prefixLattice.cells[1].candidates.front().surfaceForm.toStdString(), "the");
+  EXPECT_EQ(prefixLattice.cells[1].candidates[0].surfaceForm.toStdString(), "th");
+  ASSERT_GE(prefixLattice.cells[1].candidates.size(), 2u);
+  EXPECT_EQ(prefixLattice.cells[1].candidates[1].surfaceForm.toStdString(), "the");
 
-  // 无整词精确命中时，长连打拼音 "wojintian" 自动合成多音节词组 "我今天"
-  const auto joinedLattice = corrector.buildLattice(QStringLiteral("wojintian"), 9);
+  // 带 ` 的长连打拼音 "`wojintian" 自动合成多音节词组 "我今天"
+  const auto joinedLattice = corrector.buildLattice(QStringLiteral("`wojintian"), 10);
   ASSERT_EQ(joinedLattice.cells.size(), 1u);
+  EXPECT_TRUE(joinedLattice.cells[0].isPinyinGuided);
   EXPECT_EQ(joinedLattice.cells[0].candidates.front().surfaceForm.toStdString(), "我今天");
 }
 

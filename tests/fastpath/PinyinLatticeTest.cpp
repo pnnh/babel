@@ -255,20 +255,21 @@ TEST(PinyinLatticeTest, ToAnnotatedPromptTextPrunesLowWeightNoiseAndCollapsesDom
   b4.normalizedWeight = 0.04;
   bushi.candidates = {b0, b1, b2, b3, b4};
 
-  // 4) 置顶精确英文 + 主导中文 + 尾部低权重同音噪声 "hen"：保留 hen 与 很，淘汰 狠/恨/和你
-  PinyinLatticeCell hen;
-  hen.originalToken = QStringLiteral("hen");
-  CandidateEntry h0 = makeCandidate(QStringLiteral("hen"), 1.0, CandidateEntry::Source::EnglishWordListPassthrough);
-  h0.normalizedWeight = 0.01;
-  CandidateEntry h1 = makeCandidate(QStringLiteral("很"), 69.0);
-  h1.normalizedWeight = 0.69;
-  CandidateEntry h2 = makeCandidate(QStringLiteral("狠"), 7.0);
-  h2.normalizedWeight = 0.07;
-  CandidateEntry h3 = makeCandidate(QStringLiteral("恨"), 6.0);
-  h3.normalizedWeight = 0.06;
-  CandidateEntry h4 = makeCandidate(QStringLiteral("和你"), 5.0);
-  h4.normalizedWeight = 0.05;
-  hen.candidates = {h0, h1, h2, h3, h4};
+  // 4) 反引号引导多候选拼音格位 "`za"：保留权重达标项（0.55 与 0.35 >= 0.55*0.40），淘汰尾部低权重同音噪声
+  PinyinLatticeCell za;
+  za.originalToken = QStringLiteral("`za");
+  za.isPinyinGuided = true;
+  CandidateEntry z0 = makeCandidate(QStringLiteral("杂"), 55.0);
+  z0.normalizedWeight = 0.55;
+  CandidateEntry z1 = makeCandidate(QStringLiteral("咋"), 35.0);
+  z1.normalizedWeight = 0.35;
+  CandidateEntry z2 = makeCandidate(QStringLiteral("砸"), 4.0);
+  z2.normalizedWeight = 0.04;
+  CandidateEntry z3 = makeCandidate(QStringLiteral("扎"), 3.0);
+  z3.normalizedWeight = 0.03;
+  CandidateEntry z4 = makeCandidate(QStringLiteral("咱"), 3.0);
+  z4.normalizedWeight = 0.03;
+  za.candidates = {z0, z1, z2, z3, z4};
 
   // 5) 精确中文 + 词尾前缀联想不等长候选 "gaoxing"：过滤 latinOriginLengthMismatch 派生词（如高权重 "高兴的"），退化输出 "高兴"
   PinyinLatticeCell gaoxing;
@@ -282,13 +283,61 @@ TEST(PinyinLatticeTest, ToAnnotatedPromptTextPrunesLowWeightNoiseAndCollapsesDom
   g2.normalizedWeight = 0.05;
   gaoxing.candidates = {g0, g1, g2};
 
-  lattice.cells = {wo, today, bushi, hen, gaoxing};
+  lattice.cells = {wo, today, bushi, za, gaoxing};
 
   const QString annotated = lattice.toAnnotatedPromptText();
   EXPECT_EQ(annotated.toStdString(),
-            std::string("我today不是⟦hen:hen 0.01|很 0.69⟧高兴"));
-  EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("我today不是hen高兴"));
+            std::string("我today不是⟦za:杂 0.55|咋 0.35⟧高兴"));
+  EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("我today不是杂高兴"));
   // UI 候选栏依赖的完整 cell.candidates 列表未受裁剪影响
   EXPECT_EQ(lattice.cells[3].candidates.size(), 5u);
+}
+
+TEST(PinyinLatticeTest, ManualOverrideAndBacktickStrippingWorkInDisplayAndPromptText) {
+  PinyinLattice lattice;
+
+  // 1) 相邻英文单词 I + today + 英文前缀 tod：toAnnotatedPromptText 保留英文间空格且只传原词
+  PinyinLatticeCell cellI;
+  cellI.originalToken = QStringLiteral("I");
+  cellI.isPinyinGuided = false;
+  CandidateEntry i0 = makeCandidate(QStringLiteral("I"), 1.0, CandidateEntry::Source::Passthrough);
+  i0.normalizedWeight = 1.0;
+  cellI.candidates = {i0};
+
+  PinyinLatticeCell tod;
+  tod.originalToken = QStringLiteral("tod");
+  tod.isPinyinGuided = false;
+  CandidateEntry t0 = makeCandidate(QStringLiteral("tod"), 1.0, CandidateEntry::Source::Passthrough);
+  t0.normalizedWeight = 0.2;
+  CandidateEntry t1 = makeCandidate(QStringLiteral("today"), 4.0, CandidateEntry::Source::EnglishPrefixTrie);
+  t1.normalizedWeight = 0.8;
+  tod.candidates = {t0, t1};
+
+  // 2) 反引号引导多候选词位 + 手动纠偏锁定（isPinyinGuided = true, manualOverride = "咋"）
+  PinyinLatticeCell za;
+  za.originalToken = QStringLiteral("`za");
+  za.isPinyinGuided = true;
+  za.manualOverride = QStringLiteral("咋");
+  CandidateEntry z0 = makeCandidate(QStringLiteral("杂"), 60.0);
+  z0.normalizedWeight = 0.60;
+  CandidateEntry z1 = makeCandidate(QStringLiteral("咋"), 40.0);
+  z1.normalizedWeight = 0.40;
+  za.candidates = {z0, z1};
+
+  // 3) 反引号引导多候选但未手动纠偏词位：传给慢流时自动剥离前导 `
+  PinyinLatticeCell bu;
+  bu.originalToken = QStringLiteral("`bu");
+  bu.isPinyinGuided = true;
+  CandidateEntry b0 = makeCandidate(QStringLiteral("不"), 55.0);
+  b0.normalizedWeight = 0.55;
+  CandidateEntry b1 = makeCandidate(QStringLiteral("补"), 45.0);
+  b1.normalizedWeight = 0.45;
+  bu.candidates = {b0, b1};
+
+  lattice.cells = {cellI, tod, bu, za};
+
+  EXPECT_EQ(lattice.toDisplayText().toStdString(), std::string("I tod不咋"));
+  EXPECT_EQ(lattice.toAnnotatedPromptText().toStdString(),
+            std::string("I tod⟦bu:不 0.55|补 0.45⟧咋"));
 }
 

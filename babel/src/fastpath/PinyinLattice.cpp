@@ -92,22 +92,20 @@ QString PinyinLattice::toDisplayText() const {
   bool prevOutputWasLatin = false;
   bool firstCell = true;
   for (const auto &cell : cells) {
-    if (cell.candidates.empty()) {
+    if (cell.candidates.empty() && cell.manualOverride.isEmpty()) {
       continue;
     }
-    const QString &surface = cell.candidates.front().surfaceForm;
+    const bool hasManualOverride = !cell.manualOverride.isEmpty();
+    const QString &surface = hasManualOverride ? cell.manualOverride : cell.candidates.front().surfaceForm;
     const bool isLatin = looksLikeLatin(surface);
     // 沿用 001 FastCorrector::correct() 既有拼接规则：仅当相邻两个输出 token 均为
-    // 英文时才保留一个分隔空格，贴合中英混排书写习惯。空格插入判断仅依据
-    // `surface` 本身（不含下方追加的原始 token 痕迹后缀），保持既有拼接行为。
+    // 英文时才保留一个分隔空格，贴合中英混排书写习惯。
     if (!firstCell && prevOutputWasLatin && isLatin) {
       result += QLatin1Char(' ');
     }
     result += surface;
-    if (isRiskyLatinCollapse(cell) && cell.originalToken != surface) {
-      // 仅追加原始 token 本身（不含候选集合/权重），不违反 FR-008"MUST NOT 向
-      // 用户呈现候选集合及其权重"；`cell.originalToken != surface` 排除"无命中
-      // 原样保留"（surfaceForm 恒等于 originalToken，无信息丢失，无需追加）。
+    if (!hasManualOverride && isRiskyLatinCollapse(cell) && cell.originalToken != surface) {
+      // 仅追加原始 token 本身（不含候选集合/权重），不违反 FR-008
       result += QLatin1Char('(');
       result += cell.originalToken;
       result += QLatin1Char(')');
@@ -120,21 +118,47 @@ QString PinyinLattice::toDisplayText() const {
 
 QString PinyinLattice::toAnnotatedPromptText() const {
   QString result;
+  bool prevOutputWasLatin = false;
+  bool firstCell = true;
+  const auto appendPlainSurface = [&](const QString &surface) {
+    const bool isLatin = looksLikeLatin(surface);
+    if (!firstCell && prevOutputWasLatin && isLatin) {
+      result += QLatin1Char(' ');
+    }
+    result += surface;
+    prevOutputWasLatin = isLatin;
+    firstCell = false;
+  };
+
   for (const auto &cell : cells) {
+    if (!cell.manualOverride.isEmpty()) {
+      appendPlainSurface(cell.manualOverride);
+      continue;
+    }
     if (cell.candidates.empty()) {
+      continue;
+    }
+    const auto topSource = cell.candidates.front().source;
+    // 未以反引号引导的英文单词（或普通透传格位）：只向慢流传递原英文纯文本，不展开补全候选列表。
+    if (topSource == CandidateEntry::Source::EnglishWordListPassthrough ||
+        topSource == CandidateEntry::Source::EnglishPrefixTrie ||
+        (!cell.isPinyinGuided && topSource == CandidateEntry::Source::Passthrough)) {
+      appendPlainSurface(cell.candidates.front().surfaceForm);
       continue;
     }
     const auto selected = selectAnnotatedCandidates(cell);
     if (selected.size() <= 1 && !isRiskyLatinCollapse(cell)) {
-      result += selected.front()->surfaceForm;
+      appendPlainSurface(selected.front()->surfaceForm);
       continue;
     }
     // contracts/llm-prompt-annotation-contract.md：
-    // ⟦原始token:候选1 权重1|候选2 权重2|...|候选N 权重N⟧。
-    // 对筛选后仍保留多候选或高风险单候选坍缩（`isRiskyLatinCollapse()`）的格位
-    // 输出精简后的候选标注，供慢流结合上下文消歧。
+    // ⟦原始token:候选1 权重1|候选2 权重2|...|候选N 权重N⟧（剥离前导反引号 `）。
+    const QString promptToken =
+        (cell.isPinyinGuided && cell.originalToken.startsWith(QLatin1Char('`')))
+            ? cell.originalToken.mid(1)
+            : cell.originalToken;
     result += QChar(0x27E6);  // ⟦
-    result += cell.originalToken;
+    result += promptToken;
     result += QLatin1Char(':');
     for (std::size_t i = 0; i < selected.size(); ++i) {
       if (i > 0) {
@@ -146,6 +170,8 @@ QString PinyinLattice::toAnnotatedPromptText() const {
       result += QString::asprintf("%.2f", candidate->normalizedWeight);
     }
     result += QChar(0x27E7);  // ⟧
+    prevOutputWasLatin = false;
+    firstCell = false;
   }
   return result;
 }

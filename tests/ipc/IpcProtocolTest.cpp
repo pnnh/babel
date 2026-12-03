@@ -202,13 +202,14 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAn
   EXPECT_FALSE(server.handleKeyDown(53, "").consumed);
   EXPECT_FALSE(server.handleKeyDown(51, "").consumed);
 
-  // 输入 "hao" 进入组合态并触发多页候选 + 上层实时预览
+  // 输入 "`hao" 进入组合态并触发多页精确拼音候选 + 上层实时预览
+  server.handleKeyDown(50, "`");
   server.handleKeyDown(4, "h");
   server.handleKeyDown(0, "a");
   const auto r3 = server.handleKeyDown(31, "o");
   EXPECT_TRUE(r3.consumed);
   EXPECT_EQ(r3.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(r3.markedText, "hao");
+  EXPECT_EQ(r3.markedText, "`hao");
   EXPECT_EQ(r3.previewText, "好");
   EXPECT_EQ(r3.pageIndex, 0);
   EXPECT_GE(r3.totalPages, 2);
@@ -226,41 +227,44 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAn
   EXPECT_EQ(prevPage.pageIndex, 0);
   EXPECT_EQ(prevPage.candidates[0], "好");
 
-  // 方案 A：数字键 '2' 原地替换末尾词并保持整句组合态，支持 Backspace 撤销回退
+  // 011 非破坏性选词：数字键 '2' 锁定预览与手动纠偏，保持 markedText 原文 "`hao" 不变
   const auto selectSecond = server.handleKeyDown(19, "2");
   EXPECT_TRUE(selectSecond.consumed);
   EXPECT_EQ(selectSecond.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(selectSecond.markedText, "号 ");
+  EXPECT_EQ(selectSecond.markedText, "`hao");
   EXPECT_EQ(selectSecond.previewText, "号");
 
-  const auto rollback = server.handleKeyDown(51, "");
-  EXPECT_TRUE(rollback.consumed);
-  EXPECT_EQ(rollback.markedText, "hao");
+  // 编辑已纠偏词（退格删去 'o'）自动清除纠偏，并刷新剩余精确拼音候选
+  const auto afterBs = server.handleKeyDown(51, "");
+  EXPECT_TRUE(afterBs.consumed);
+  EXPECT_EQ(afterBs.markedText, "`ha");
+  EXPECT_NE(afterBs.previewText, "号");
 
-  // 重新选 '2' 后按回车一次性提交整句结果
+  // 重新输入 'o' 并选 '2' 后按回车一次性提交纠偏结果
+  server.handleKeyDown(31, "o");
   server.handleKeyDown(19, "2");
   const auto commitSecond = server.handleKeyDown(36, "\r");
   EXPECT_TRUE(commitSecond.consumed);
   EXPECT_EQ(commitSecond.action, "COMMIT_TEXT");
   EXPECT_EQ(commitSecond.commitText, "号");
 
-  // 整句混输："wo today zhege"（空格保留进 Marked Text 且不单字上屏）
-  for (const char ch : std::string("wo")) {
+  // 整句混输："`wo today `zhege"（未加反引号的 "today" 保留英文，带反引号的才转汉语）
+  for (const char ch : std::string("`wo")) {
     server.handleKeyDown(0, std::string(1, ch));
   }
   const auto afterSpace1 = server.handleKeyDown(49, " ");
   EXPECT_TRUE(afterSpace1.consumed);
   EXPECT_EQ(afterSpace1.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(afterSpace1.markedText, "wo ");
+  EXPECT_EQ(afterSpace1.markedText, "`wo ");
   EXPECT_EQ(afterSpace1.previewText, "我");
   EXPECT_TRUE(afterSpace1.candidates.empty());
 
-  for (const char ch : std::string("today zhege")) {
+  for (const char ch : std::string("today `zhege")) {
     server.handleKeyDown(0, std::string(1, ch));
   }
   const auto mixedPreedit = server.pollPreview();
   EXPECT_EQ(mixedPreedit.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(mixedPreedit.markedText, "wo today zhege");
+  EXPECT_EQ(mixedPreedit.markedText, "`wo today `zhege");
   EXPECT_EQ(mixedPreedit.previewText, "我today这个");
 
   const auto mixedCommit = server.handleKeyDown(36, "\r");
@@ -269,61 +273,45 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversSelectionAn
   EXPECT_EQ(mixedCommit.commitText, "我today这个");
 }
 
-TEST(IpcProtocolTest, UnixDomainSocketServerStepwiseSelectionAndBackspaceRollback) {
-  auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
+TEST(IpcProtocolTest, UnixDomainSocketServerTwoStageEscapeAndNumericEntryWork) {
+  auto corrector = std::make_shared<FastCorrector>(
+      makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"}));
   UnixDomainSocketServer server(corrector);
 
+  // 1. 输入 "`wojintian" 触发多音节精确合成预览
   KeyDownResponsePayload latest;
-  for (const char ch : std::string("wojintian")) {
+  for (const char ch : std::string("`wojintian")) {
     latest = server.handleKeyDown(0, std::string(1, ch));
   }
   EXPECT_TRUE(latest.consumed);
-  EXPECT_EQ(latest.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(latest.markedText, "wojintian");
+  EXPECT_EQ(latest.markedText, "`wojintian");
   EXPECT_EQ(latest.previewText, "我今天");
   ASSERT_FALSE(latest.candidates.empty());
   EXPECT_EQ(latest.candidates[0], "我今天");
 
-  // 查找前缀单字 "我" 的 1-based 序号
-  int woDigit = -1;
-  for (std::size_t i = 0; i < latest.candidates.size(); ++i) {
-    if (latest.candidates[i] == "我") {
-      woDigit = static_cast<int>(i) + 1;
-      break;
-    }
-  }
-  ASSERT_GE(woDigit, 1);
-  ASSERT_LE(woDigit, 9);
+  // 2. 两段式 Esc：第一次仅收起候选栏（保留 markedText 并可继续录入数字/-），第二次清空组合态
+  const auto esc1 = server.handleKeyDown(53, "");
+  EXPECT_TRUE(esc1.consumed);
+  EXPECT_EQ(esc1.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(esc1.markedText, "`wojintian");
+  EXPECT_TRUE(esc1.candidates.empty());
 
-  // 选择单字 "我" 进入步进组合态（Marked Text 更新为 "我 jintian"，下层刷新剩余拼音候选）
-  const auto stepResp = server.handleKeyDown(18 + woDigit - 1, std::to_string(woDigit));
-  EXPECT_TRUE(stepResp.consumed);
-  EXPECT_EQ(stepResp.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(stepResp.markedText, "我 jintian");
-  EXPECT_EQ(stepResp.previewText, "我今天");
-  ASSERT_FALSE(stepResp.candidates.empty());
-  EXPECT_EQ(stepResp.candidates[0], "今天");
+  const auto digitAfterEsc = server.handleKeyDown(18, "1");
+  EXPECT_TRUE(digitAfterEsc.consumed);
+  EXPECT_EQ(digitAfterEsc.markedText, "`wojintian1");
 
-  // 按 Backspace 回退已选中的 "我"，恢复原始拼音 "wojintian"
-  const auto rollbackResp = server.handleKeyDown(51, "");
-  EXPECT_TRUE(rollbackResp.consumed);
-  EXPECT_EQ(rollbackResp.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(rollbackResp.markedText, "wojintian");
-
-  // 重新选单字 "我" 后直接按 Enter 提交整句预览 "我今天"
-  const auto stepAgain = server.handleKeyDown(18 + woDigit - 1, std::to_string(woDigit));
-  ASSERT_EQ(stepAgain.markedText, "我 jintian");
-  const auto finalCommit = server.handleKeyDown(36, "\r");
-  EXPECT_TRUE(finalCommit.consumed);
-  EXPECT_EQ(finalCommit.action, "COMMIT_TEXT");
-  EXPECT_EQ(finalCommit.commitText, "我今天");
+  // 按一次 Esc 清空（因为末尾数字 '1' 候选已为空）
+  const auto esc2 = server.handleKeyDown(53, "");
+  EXPECT_TRUE(esc2.consumed);
+  EXPECT_TRUE(esc2.markedText.empty());
+  EXPECT_FALSE(server.handleKeyDown(49, " ").consumed);
 }
 
 TEST(IpcProtocolTest, UnixDomainSocketServerEnterEscapeResetAndModifierPassthrough) {
   auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
   UnixDomainSocketServer server(corrector);
 
-  // 1. 输入字母后按 Enter 原文上屏
+  // 1. 输入普通英文 "hello" 后按 Enter 原文上屏
   for (const char ch : std::string("hello")) {
     server.handleKeyDown(0, std::string(1, ch));
   }
@@ -332,17 +320,23 @@ TEST(IpcProtocolTest, UnixDomainSocketServerEnterEscapeResetAndModifierPassthrou
   EXPECT_EQ(enterResp.action, "COMMIT_TEXT");
   EXPECT_EQ(enterResp.commitText, "hello");
 
-  // 2. Escape 清空取消，之后空格透传
+  // 2. "`wo" 激活候选后两段式 Escape 清空取消，之后空格透传
+  server.handleKeyDown(50, "`");
   server.handleKeyDown(13, "w");
   server.handleKeyDown(31, "o");
-  const auto escResp = server.handleKeyDown(53, "");
-  EXPECT_TRUE(escResp.consumed);
-  EXPECT_EQ(escResp.action, "UPDATE_PREEDIT");
-  EXPECT_TRUE(escResp.markedText.empty());
-  EXPECT_TRUE(escResp.candidates.empty());
+  const auto esc1Resp = server.handleKeyDown(53, "");
+  EXPECT_TRUE(esc1Resp.consumed);
+  EXPECT_EQ(esc1Resp.markedText, "`wo");
+  EXPECT_TRUE(esc1Resp.candidates.empty());
+  const auto esc2Resp = server.handleKeyDown(53, "");
+  EXPECT_TRUE(esc2Resp.consumed);
+  EXPECT_EQ(esc2Resp.action, "UPDATE_PREEDIT");
+  EXPECT_TRUE(esc2Resp.markedText.empty());
+  EXPECT_TRUE(esc2Resp.candidates.empty());
   EXPECT_FALSE(server.handleKeyDown(49, " ").consumed);
 
   // 3. 按下 Command 组合键自动清理并透传
+  server.handleKeyDown(50, "`");
   server.handleKeyDown(13, "w");
   server.handleKeyDown(31, "o");
   const auto cmdResp = server.handleKeyDown(8, "c", 1 << 20);
@@ -390,6 +384,7 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   EXPECT_FALSE(idle.consumed);
   EXPECT_EQ(idle.action, "NONE");
 
+  server.handleKeyDown(50, "`");
   server.handleKeyDown(4, "h");
   server.handleKeyDown(0, "a");
   server.handleKeyDown(31, "o");
@@ -397,7 +392,7 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   const auto active = server.pollPreview();
   EXPECT_TRUE(active.consumed);
   EXPECT_EQ(active.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(active.markedText, "hao");
+  EXPECT_EQ(active.markedText, "`hao");
   EXPECT_EQ(active.previewText, "好");
   EXPECT_EQ(active.previewState, "Idle");
   ASSERT_EQ(active.candidates.size(), 9u);
@@ -412,41 +407,27 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   EXPECT_EQ(payloadObj.value(QStringLiteral("previewText")).toString().toStdString(), "好");
 }
 
-TEST(IpcProtocolTest, WorkbenchAndFloatingWindowShareSame007SelectionPipeline) {
+TEST(IpcProtocolTest, WorkbenchAndFloatingWindowShareSame011NonDestructivePipeline) {
   babel::session::SessionController controller;
   controller.setFastCorrector(
-      std::make_unique<FastCorrector>(makeImeTestDictionary(), EnglishWordList::fromWords({"hen"})));
+      std::make_unique<FastCorrector>(makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"})));
   controller.onHotkeyToggled();
 
-  QString replacedText;
-  int replacedCursor = -1;
-  QObject::connect(&controller, &babel::session::SessionController::candidateReplacementReady,
-                   [&replacedText, &replacedCursor](const QString &t, int pos) {
-                     replacedText = t;
-                     replacedCursor = pos;
-                   });
-
-  controller.submitKeystrokes(QStringLiteral("hen"), 3);
+  controller.submitKeystrokes(QStringLiteral("`hao"), 4);
   const auto cands = controller.currentCandidates();
   ASSERT_GE(cands.size(), 2);
-  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "hen");
+  EXPECT_EQ(cands[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "好");
+  EXPECT_EQ(cands[1].toMap().value(QStringLiteral("text")).toString().toStdString(), "号");
 
-  int chineseHenNum = -1;
-  for (const auto &v : cands) {
-    const auto m = v.toMap();
-    if (m.value(QStringLiteral("text")).toString() == QStringLiteral("很")) {
-      chineseHenNum = m.value(QStringLiteral("number")).toInt();
-      break;
-    }
-  }
-  ASSERT_GE(chineseHenNum, 2);
+  // 选第 2 项 "号" 后原文 "`hao" 保持不变，调试预览与快流锁定 "号"
+  controller.selectCandidate(2);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "号");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "号");
 
-  controller.selectCandidate(chineseHenNum);
-  EXPECT_EQ(replacedText.toStdString(), "很 ");
-  EXPECT_EQ(replacedCursor, 2);
-
-  controller.submitKeystrokes(QStringLiteral("很 hao"), 5);
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "很好");
+  // 续打 " today" 保持前置手动纠偏并隔离英文 "today"
+  controller.submitKeystrokes(QStringLiteral("`hao today"), 10);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "号 today");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "号today");
 }
 
 TEST(IpcProtocolTest, All26LettersProduceCandidatesFastUnderRealScale) {
@@ -454,7 +435,7 @@ TEST(IpcProtocolTest, All26LettersProduceCandidatesFastUnderRealScale) {
                        "babel" / "content" / "dictionaries";
   std::error_code ec;
   if (!std::filesystem::exists(dictDir, ec) || ec) {
-    GTEST_SKIP() << "本地未找到随包词库目录（" << dictDir.string() << "），跳过全字母真实词库耗时验证。";
+    GTEST_SKIP() << "本地未找到随包词库目录（" << dictDir.string() << "），跳过全字母真实词库验证。";
   }
 
   sqlite3 *db = nullptr;
@@ -472,6 +453,7 @@ TEST(IpcProtocolTest, All26LettersProduceCandidatesFastUnderRealScale) {
 
   for (char ch = 'a'; ch <= 'z'; ++ch) {
     server.resetSession();
+    server.handleKeyDown(50, "`");
     const auto start = std::chrono::steady_clock::now();
     const auto resp = server.handleKeyDown(0, std::string(1, ch));
     const auto elapsedUs =
@@ -479,9 +461,8 @@ TEST(IpcProtocolTest, All26LettersProduceCandidatesFastUnderRealScale) {
 
     EXPECT_TRUE(resp.consumed) << "letter=" << ch;
     EXPECT_EQ(resp.action, "UPDATE_PREEDIT") << "letter=" << ch;
-    EXPECT_EQ(resp.markedText, std::string(1, ch)) << "letter=" << ch;
-    EXPECT_FALSE(resp.candidates.empty()) << "letter=" << ch;
-    // 必须远低于 10ms（真实情况下 < 2ms），确保永不触发客户端 Socket 超时断开
+    EXPECT_EQ(resp.markedText, std::string("`") + ch) << "letter=" << ch;
+    // 在真实 rime-ice 词库下，除 i/u/v 等无常见首字母简拼外均可在 <10ms 返回，绝不超时
     EXPECT_LT(elapsedUs, 10000) << "letter=" << ch << " elapsedUs=" << elapsedUs;
   }
 }
