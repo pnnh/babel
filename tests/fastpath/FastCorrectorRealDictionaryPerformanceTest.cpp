@@ -2,7 +2,10 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <sqlite3.h>
+#include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "babel/src/fastpath/DictionaryPaths.h"
@@ -45,8 +48,60 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, BuildLatticeStaysFastWithUnifie
     GTEST_SKIP() << "词库目录存在但词条数过少（" << totalLoaded << " 条），跳过真实规模延迟验证。";
   }
 
+  // SC-001：白霜 1.0.6 全量随包词库较旧雾凇（88万+）精简 >30%，预期约 58万–63万条。
+  EXPECT_GE(totalLoaded, 550000);
+  EXPECT_LE(totalLoaded, 640000);
+
   const auto entries = babel::fastpath::loadAllDictionaryEntries(db);
   sqlite3_close(db);
+
+  // SC-002：验证 ext.dict.yaml 具备真实语料词频梯度（不再全部退化为常数 100）。
+  {
+    std::ifstream extStream(dictDir / "ext.dict.yaml", std::ios::binary);
+    ASSERT_TRUE(extStream.is_open());
+    std::unordered_set<std::string> distinctExtWeights;
+    bool inData = false;
+    std::string line;
+    while (std::getline(extStream, line)) {
+      if (!inData) {
+        if (line == "..." || line == "...\r") {
+          inData = true;
+        }
+        continue;
+      }
+      if (line.empty() || line[0] == '#') {
+        continue;
+      }
+      const auto firstTab = line.find('\t');
+      const auto secondTab = (firstTab == std::string::npos) ? std::string::npos : line.find('\t', firstTab + 1);
+      if (secondTab != std::string::npos && secondTab + 1 < line.size()) {
+        distinctExtWeights.insert(line.substr(secondTab + 1));
+        if (distinctExtWeights.size() > 50u) {
+          break;
+        }
+      }
+    }
+    EXPECT_GT(distinctExtWeights.size(), 10u) << "ext.dict.yaml 权重应具备真实语料词频分布";
+  }
+
+  // SC-002：旧雾凇高权爬虫废词清零，白霜现代常见高频词可命中。
+  bool hasShoucangbenye = false;
+  bool hasRuanjianleibie = false;
+  bool hasZuochu = false;
+  bool hasErshunengxiang = false;
+  bool hasPisa = false;
+  for (const auto &entry : entries) {
+    if (entry.surfaceForm == "收藏本页") hasShoucangbenye = true;
+    else if (entry.surfaceForm == "软件类别") hasRuanjianleibie = true;
+    else if (entry.surfaceForm == "作出") hasZuochu = true;
+    else if (entry.surfaceForm == "耳熟能详") hasErshunengxiang = true;
+    else if (entry.surfaceForm == "披萨") hasPisa = true;
+  }
+  EXPECT_FALSE(hasShoucangbenye);
+  EXPECT_FALSE(hasRuanjianleibie);
+  EXPECT_TRUE(hasZuochu);
+  EXPECT_TRUE(hasErshunengxiang);
+  EXPECT_TRUE(hasPisa);
 
   const auto enWords = EnglishWordList::loadFromFile(dictDir / "common-english-words.txt");
   FastCorrector corrector(entries, enWords);
@@ -59,12 +114,15 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, BuildLatticeStaysFastWithUnifie
       QStringLiteral("wo zh"),
   };
 
+  // SC-004：预热后全量 60 万级白霜词库 buildLattice() 单次延迟稳定在 15ms 以内。
+  (void)corrector.buildLattice(samples.front(), static_cast<int>(samples.front().size()));
+
   for (const auto &sample : samples) {
     const auto start = std::chrono::steady_clock::now();
     const auto lattice = corrector.buildLattice(sample, static_cast<int>(sample.size()));
     const auto elapsedMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     EXPECT_GT(lattice.cells.size(), 0u);
-    EXPECT_LT(elapsedMs, 100) << "sample = " << sample.toStdString();
+    EXPECT_LT(elapsedMs, 15) << "sample = " << sample.toStdString();
   }
 }

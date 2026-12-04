@@ -5,10 +5,12 @@
 #include <fstream>
 #include <sqlite3.h>
 
+#include "babel/src/fastpath/DictionaryPaths.h"
 #include "babel/src/fastpath/DictionarySchema.h"
 #include "babel/src/fastpath/RimeDictLoader.h"
 
 using babel::fastpath::DictionaryEntry;
+using babel::fastpath::DictionaryPaths;
 using babel::fastpath::RimeDictLoader;
 using babel::fastpath::RimeDictionarySourceFile;
 
@@ -210,4 +212,132 @@ TEST(RimeDictLoaderTest, LoadDictionaryDirectoryOnMissingDirectoryReturnsEmptyWi
   EXPECT_TRUE(sources.empty());
 
   sqlite3_close(db);
+}
+
+TEST(RimeDictLoaderTest, ZeroWeightEntriesParseSafelyWithoutDropping) {
+  constexpr char kZeroWeightDict[] =
+      "---\n"
+      "name: zero_weight\n"
+      "version: \"1.0.6\"\n"
+      "...\n"
+      "冷僻词\tleng pi ci\t0\n"
+      "高频词\tgao pin ci\t120\n";
+  RimeDictionarySourceFile source;
+  const auto entries = RimeDictLoader::parseDictionaryFileContent(kZeroWeightDict, &source);
+  ASSERT_EQ(source.loadStatus, RimeDictionarySourceFile::LoadStatus::Loaded);
+  ASSERT_EQ(entries.size(), 2u);
+  EXPECT_EQ(entries[0].surfaceForm, "冷僻词");
+  EXPECT_EQ(entries[0].pinyinFull, "lengpici");
+  EXPECT_DOUBLE_EQ(entries[0].frequencyWeight, 0.0);
+  EXPECT_EQ(entries[1].surfaceForm, "高频词");
+  EXPECT_DOUBLE_EQ(entries[1].frequencyWeight, 120.0);
+}
+
+TEST(RimeDictLoaderTest, BundledVersionSyncDetectsMissingMismatchAndMatches) {
+  const auto dir = makeTempDir("version_sync");
+  const std::string expectedVersion = DictionaryPaths::kBundledDictionaryVersion;
+
+  // 1. 哨兵与随包文件均缺失 -> 需要同步
+  EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+
+  // 2. 写入全部 5 个随包文件，但缺少版本哨兵 -> 仍需同步（覆盖老环境首次识别）
+  writeFile(dir / "8105.dict.yaml", "---\nname: 8105\n...\n");
+  writeFile(dir / "base.dict.yaml", "---\nname: base\n...\n");
+  writeFile(dir / "ext.dict.yaml", "---\nname: ext\n...\n");
+  writeFile(dir / "LICENSE-rime-frost.txt", "GPLv3");
+  writeFile(dir / "NOTICE-rime-frost.txt", "Notice");
+  EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+
+  // 3. 写入不匹配版本 -> 仍需同步
+  ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dir / ".bundled-dict-version", "rime-ice-old"));
+  EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+
+  // 4. 写入一致版本 -> 无需同步
+  ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dir / ".bundled-dict-version", expectedVersion));
+  EXPECT_FALSE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+
+  // 5. 若任一随包核心文件被误删 -> 仍需触发自愈同步
+  std::filesystem::remove(dir / "ext.dict.yaml");
+  EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+
+  std::filesystem::remove_all(dir);
+}
+
+TEST(RimeDictLoaderTest, UpgradeResetRebuildsIndexAndPreservesUserLexiconAndCustomDict) {
+  const auto appDataRoot = makeTempDir("upgrade_reset");
+  const auto dictDir = appDataRoot / "dictionaries";
+  std::filesystem::create_directories(dictDir);
+  const auto dbPath = appDataRoot / "dictionary.sqlite3";
+  const auto userLexiconPath = appDataRoot / "user_lexicon.sqlite3";
+
+  // 模拟老环境：`dictionary.sqlite3`（含 -wal/-shm）中残留雾凇废词“收藏本页”，
+  // 且 `dictionaries/` 下存在旧版署名文件与旧随包词库。
+  writeFile(dictDir / "base.dict.yaml", "---\nname: base\n...\n收藏本页\tshou cang ben ye\t500\n");
+  writeFile(dictDir / "LICENSE-rime-ice.txt", "old ice license");
+  writeFile(dictDir / "NOTICE-rime-ice.txt", "old ice notice");
+
+  // 必须无损保留的用户个人记忆库、英文常用词表、静态二元先验与自定义词库：
+  writeFile(userLexiconPath, "USER_LEXICON_MARKER_KEEP");
+  writeFile(dictDir / "common-english-words.txt", "hello\nworld\n");
+  writeFile(dictDir / "static-bigrams.tsv", "我们\t一起\t10\n");
+  writeFile(dictDir / "z_user_custom.dict.yaml", "---\nname: user_custom\n...\n自定义专词\tzi ding yi zhuan ci\t999\n");
+
+  sqlite3 *oldDb = nullptr;
+  ASSERT_EQ(sqlite3_open(dbPath.string().c_str(), &oldDb), SQLITE_OK);
+  ASSERT_TRUE(babel::fastpath::ensureDictionarySchema(oldDb));
+  RimeDictLoader::loadDictionaryDirectory(oldDb, dictDir);
+  sqlite3_close(oldDb);
+  writeFile(std::filesystem::path(dbPath.string() + "-wal"), "stale-wal");
+  writeFile(std::filesystem::path(dbPath.string() + "-shm"), "stale-shm");
+
+  ASSERT_TRUE(RimeDictLoader::needsBundledDictionarySync(dictDir, DictionaryPaths::kBundledDictionaryVersion));
+
+  // 模拟 main.cpp 升级流程：覆盖随包文件、删除旧署名文件、清理派生索引、写入版本哨兵
+  writeFile(dictDir / "8105.dict.yaml", "---\nname: 8105\n...\n中\tzhong\t1000\n");
+  writeFile(dictDir / "base.dict.yaml", "---\nname: base\n...\n作出\tzuo chu\t12345\n");
+  writeFile(dictDir / "ext.dict.yaml", "---\nname: ext\n...\n耳熟能详\ter shu neng xiang\t500\n");
+  writeFile(dictDir / "LICENSE-rime-frost.txt", "GPLv3");
+  writeFile(dictDir / "NOTICE-rime-frost.txt", "Frost Notice");
+  std::filesystem::remove(dictDir / "LICENSE-rime-ice.txt");
+  std::filesystem::remove(dictDir / "NOTICE-rime-ice.txt");
+
+  ASSERT_TRUE(RimeDictLoader::resetDictionaryIndexDatabase(dbPath));
+  EXPECT_FALSE(std::filesystem::exists(dbPath));
+  EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(dbPath.string() + "-wal")));
+  EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(dbPath.string() + "-shm")));
+
+  ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dictDir / ".bundled-dict-version",
+                                                            DictionaryPaths::kBundledDictionaryVersion));
+  EXPECT_FALSE(RimeDictLoader::needsBundledDictionarySync(dictDir, DictionaryPaths::kBundledDictionaryVersion));
+
+  // 重建派生索引并校验：旧废词清零、新随包与用户自定义词条加载、用户资产原样保留
+  sqlite3 *newDb = nullptr;
+  ASSERT_EQ(sqlite3_open(dbPath.string().c_str(), &newDb), SQLITE_OK);
+  ASSERT_TRUE(babel::fastpath::ensureDictionarySchema(newDb));
+  RimeDictLoader::loadDictionaryDirectory(newDb, dictDir);
+  const auto rebuilt = babel::fastpath::loadAllDictionaryEntries(newDb);
+  sqlite3_close(newDb);
+
+  const auto containsSurface = [&rebuilt](const std::string &surface) {
+    return std::any_of(rebuilt.begin(), rebuilt.end(),
+                       [&surface](const DictionaryEntry &e) { return e.surfaceForm == surface; });
+  };
+  EXPECT_FALSE(containsSurface("收藏本页"));
+  EXPECT_TRUE(containsSurface("作出"));
+  EXPECT_TRUE(containsSurface("耳熟能详"));
+  EXPECT_TRUE(containsSurface("自定义专词"));
+
+  // 验证受保护文件未被清理或覆写
+  EXPECT_TRUE(std::filesystem::exists(userLexiconPath));
+  {
+    std::ifstream ifs(userLexiconPath, std::ios::binary);
+    std::string marker;
+    std::getline(ifs, marker);
+    EXPECT_EQ(marker, "USER_LEXICON_MARKER_KEEP");
+  }
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "common-english-words.txt"));
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "static-bigrams.tsv"));
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "z_user_custom.dict.yaml"));
+
+  std::filesystem::remove_all(appDataRoot);
 }

@@ -234,4 +234,101 @@ std::vector<RimeDictionarySourceFile> RimeDictLoader::loadDictionaryDirectory(sq
   return sources;
 }
 
+bool RimeDictLoader::needsBundledDictionarySync(const std::filesystem::path &dictDir,
+                                                const std::string &expectedVersion) {
+  std::error_code ec;
+  if (!std::filesystem::exists(dictDir, ec) || ec) {
+    return true;
+  }
+
+  const std::filesystem::path versionFile = dictDir / ".bundled-dict-version";
+  if (!std::filesystem::is_regular_file(versionFile, ec) || ec) {
+    return true;
+  }
+
+  std::ifstream ifs(versionFile, std::ios::binary);
+  if (!ifs) {
+    return true;
+  }
+  std::ostringstream oss;
+  oss << ifs.rdbuf();
+  if (trim(oss.str()) != expectedVersion) {
+    return true;
+  }
+
+  static constexpr const char *kBundledRequiredFiles[] = {
+      "8105.dict.yaml",
+      "base.dict.yaml",
+      "ext.dict.yaml",
+      "LICENSE-rime-frost.txt",
+      "NOTICE-rime-frost.txt",
+  };
+  for (const char *fileName : kBundledRequiredFiles) {
+    const std::filesystem::path requiredPath = dictDir / fileName;
+    if (!std::filesystem::is_regular_file(requiredPath, ec) || ec) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool RimeDictLoader::writeBundledDictionaryVersion(const std::filesystem::path &versionFilePath,
+                                                   const std::string &version) {
+  std::error_code ec;
+  if (versionFilePath.has_parent_path()) {
+    std::filesystem::create_directories(versionFilePath.parent_path(), ec);
+    if (ec) {
+      spdlog::error("[RimeDictLoader] 创建版本哨兵父目录失败 {}: {}",
+                    versionFilePath.parent_path().string(), ec.message());
+      return false;
+    }
+  }
+
+  std::ofstream ofs(versionFilePath, std::ios::binary | std::ios::trunc);
+  if (!ofs) {
+    spdlog::error("[RimeDictLoader] 写入版本哨兵文件失败 {}", versionFilePath.string());
+    return false;
+  }
+  ofs << version << '\n';
+  ofs.flush();
+  if (!ofs) {
+    spdlog::error("[RimeDictLoader] 刷新版本哨兵文件失败 {}", versionFilePath.string());
+    return false;
+  }
+  return true;
+}
+
+bool RimeDictLoader::resetDictionaryIndexDatabase(const std::filesystem::path &dbPath) {
+  if (dbPath.empty()) {
+    return false;
+  }
+
+  const std::filesystem::path candidates[] = {
+      dbPath,
+      std::filesystem::path(dbPath.string() + "-wal"),
+      std::filesystem::path(dbPath.string() + "-shm"),
+  };
+
+  bool allRemoved = true;
+  for (const auto &target : candidates) {
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(target, ec);
+    if (ec) {
+      spdlog::error("[RimeDictLoader] 检查旧索引文件失败 {}: {}", target.string(), ec.message());
+      allRemoved = false;
+      continue;
+    }
+    if (!exists) {
+      continue;
+    }
+    if (!std::filesystem::remove(target, ec) || ec) {
+      spdlog::error("[RimeDictLoader] 删除旧索引文件失败 {}: {}", target.string(), ec.message());
+      allRemoved = false;
+    } else {
+      spdlog::info("[RimeDictLoader] 已清理旧词典索引文件 {}", target.string());
+    }
+  }
+  return allRemoved;
+}
+
 }  // namespace babel::fastpath

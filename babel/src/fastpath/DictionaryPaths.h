@@ -27,6 +27,17 @@ class DictionaryPaths {
   /// 015-context-statistical-reranking：可选静态二元搭配先验表路径
   /// （`conventionalDictionaryDirectory() / "static-bigrams.tsv"`）。
   static std::filesystem::path conventionalStaticBigramsFilePath();
+
+  /// 017-rime-frost-dictionary-upgrade：当前随包分发的白霜拼音词库版本标识。
+  static constexpr const char *kBundledDictionaryVersion = "rime-frost-1.0.6";
+
+  /// 017-rime-frost-dictionary-upgrade：全量拼音词库 SQLite 索引路径
+  /// （`QStandardPaths::AppDataLocation / "dictionary.sqlite3"`）。
+  static std::filesystem::path conventionalDictionaryDbPath();
+
+  /// 017-rime-frost-dictionary-upgrade：随包词库版本哨兵文件路径
+  /// （`conventionalDictionaryDirectory() / ".bundled-dict-version"`）。
+  static std::filesystem::path conventionalDictionaryVersionFilePath();
 };
 
 }  // namespace babel::fastpath

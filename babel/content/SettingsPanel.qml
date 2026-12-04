@@ -265,13 +265,12 @@ Rectangle {
             }
         }
 
-        // T034（GPLv3 copyleft 履约，research.md §3 步骤 3）：随包分发的拼音词库
-        // 数据来源与许可证声明，设置页面作为本应用当前最接近"关于/文档入口"的
-        // 承载位置（001 尚无独立 About 页面）。
+        // 017-rime-frost-dictionary-upgrade（T009，GPLv3 copyleft 履约）：随包分发的拼音词库
+        // 数据来源与许可证声明。
         Text {
             width: parent.width
             wrapMode: Text.WordWrap
-            text: "拼音词库数据来源于 iDvel/rime-ice（GPLv3），详见随包 LICENSE-rime-ice.txt / NOTICE-rime-ice.txt"
+            text: "拼音词库数据来源于 gaboolic/rime-frost（1.0.6，GPLv3，衍生自 iDvel/rime-ice），详见随包 LICENSE-rime-frost.txt / NOTICE-rime-frost.txt"
             color: "#666666"
             font.pixelSize: 11
         }

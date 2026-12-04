@@ -49,6 +49,21 @@ class RimeDictLoader {
   /// 录。目录不存在/为空时返回空列表，不视为错误。
   static std::vector<RimeDictionarySourceFile> loadDictionaryDirectory(sqlite3 *db,
                                                                         const std::filesystem::path &dir);
+
+  /// 017-rime-frost-dictionary-upgrade：检测约定词库目录是否需要同步随包词库
+  /// （版本哨兵 `.bundled-dict-version` 缺失、内容与 `expectedVersion` 不符，或
+  /// 任一随包核心文件缺失时返回 true）。
+  static bool needsBundledDictionarySync(const std::filesystem::path &dictDir,
+                                         const std::string &expectedVersion);
+
+  /// 017-rime-frost-dictionary-upgrade：将当前随包版本标识写入哨兵文件
+  /// （仅在随包文件覆盖部署与旧索引清理成功后调用）。
+  static bool writeBundledDictionaryVersion(const std::filesystem::path &versionFilePath,
+                                            const std::string &version);
+
+  /// 017-rime-frost-dictionary-upgrade：清理派生词典 SQLite 索引库（`dbPath` 及
+  /// `-wal`/`-shm` 伴生文件），绝不触碰 `user_lexicon.sqlite3` 或用户词库源文件。
+  static bool resetDictionaryIndexDatabase(const std::filesystem::path &dbPath);
 };
 
 }  // namespace babel::fastpath

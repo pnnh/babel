@@ -53,8 +53,8 @@ std::vector<babel::fastpath::DictionaryEntry> loadProductionDictionaryEntries() 
     spdlog::error("SessionController: 创建约定词库目录失败 {}: {}", dictDir.string(), ec.message());
   }
 
-  // 词典 sqlite3 索引数据库与约定词库目录同级（内部实现细节，宪章原则 IV）。
-  const std::filesystem::path dbPath = dictDir.parent_path() / "dictionary.sqlite3";
+  // 017-rime-frost-dictionary-upgrade（T006）：统一复用约定词典索引数据库路径。
+  const std::filesystem::path dbPath = babel::fastpath::DictionaryPaths::conventionalDictionaryDbPath();
 
   std::vector<babel::fastpath::DictionaryEntry> entries;
   sqlite3 *db = nullptr;

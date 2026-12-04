@@ -1,0 +1,39 @@
+Babel 随包分发的拼音词库数据来源说明（NOTICE）
+================================================
+
+数据来源（Source）
+-------------------
+- 项目：gaboolic/rime-frost（Rime 白霜拼音方案 - 词库数据，版本 tag 1.0.6）
+- 仓库地址：https://github.com/gaboolic/rime-frost/tree/1.0.6
+- 上游衍生来源：iDvel/rime-ice（https://github.com/iDvel/rime-ice）
+- 采用许可证（License）：GNU General Public License v3.0（GPL-3.0），
+  完整许可证文本见随附的 LICENSE-rime-frost.txt。
+
+随包分发文件清单
+-------------------
+以下文件为 gaboolic/rime-frost（1.0.6）仓库 `cn_dicts/` 目录下的原始 `.dict.yaml`
+文本文件，未经修改、按原文随包分发（GPLv3 语境下该纯文本文件本身即视为“源码”）：
+
+- 8105.dict.yaml  （《通用规范汉字表》8105 字字表，含白霜 7 亿语料高频单字权重）
+- base.dict.yaml  （白霜基础词库）
+- ext.dict.yaml   （白霜扩展词库）
+
+版权声明摘录
+-------------------
+上述词库文件版权归 gaboolic/rime-frost、上游 iDvel/rime-ice 项目及其各数据来源贡献者所有
+（详见各 `.dict.yaml` 文件内部注释头部列出的语料统计、数据来源与致谢）。本仓库（Babel）
+作为 GPLv3 被许可人随包分发这些原始数据文件，不对其内容本身主张额外版权，并依据 GPLv3
+条款保留上述来源声明与完整许可证文本（LICENSE-rime-frost.txt）。
+
+履约声明
+-------------------
+Babel 项目接受 GPLv3 对应的 copyleft 义务，随安装包分发的词库数据文件即为人类可读、
+可直接编辑的源码形式，已满足“源码可获得性”要求，不提供额外的源码单独获取渠道。
+用户可自由查看、修改、替换约定词库目录（`QStandardPaths::AppDataLocation` 下
+`dictionaries/` 子目录）下的任意 `.dict.yaml` 文件，应用会在下次索引重建或增量
+加载时自动纳入其内容。
+
+关于页 / 设置页引用
+-------------------
+应用设置页底部致谢已同步标注：“拼音词库数据来源于 gaboolic/rime-frost（1.0.6，GPLv3，
+衍生自 iDvel/rime-ice），详见随包 LICENSE-rime-frost.txt / NOTICE-rime-frost.txt”。

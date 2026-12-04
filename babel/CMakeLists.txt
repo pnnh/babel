@@ -50,10 +50,11 @@ file(GLOB_RECURSE ASSETS_SOURCES
         content/*.jpeg
         content/*.webp)
 
-# 002-lattice-dict-model-switch（T002）：随包分发的 iDvel/rime-ice 拼音词库原始
-# 数据文件（GPLv3，见 content/dictionaries/NOTICE-rime-ice.txt）连同许可证全文/
-# 来源声明一并内嵌为 Qt 资源，供 babel/main.cpp 首次启动时部署到约定词库目录
-# （FR-001「随包分发」、research.md §3）。零新增第三方依赖。
+# 017-rime-frost-dictionary-upgrade（T008）：随包分发的 gaboolic/rime-frost（1.0.6，
+# 衍生自 iDvel/rime-ice）拼音词库原始数据文件（GPLv3，见
+# content/dictionaries/NOTICE-rime-frost.txt）连同许可证全文/来源声明一并内嵌为 Qt 资源，
+# 供 babel/main.cpp 首次启动或版本升级时部署到约定词库目录（FR-002/FR-003）。
+# 零新增第三方依赖。
 #
 # bugfix: english-word-pinyin-misdetection —— 新增随包分发高频英文常用词表
 # content/dictionaries/common-english-words.txt（来源：工作区既有
@@ -63,8 +64,8 @@ file(GLOB_RECURSE ASSETS_SOURCES
 file(GLOB_RECURSE DICTIONARY_SOURCES
         RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
         content/dictionaries/*.dict.yaml
-        content/dictionaries/LICENSE-rime-ice.txt
-        content/dictionaries/NOTICE-rime-ice.txt
+        content/dictionaries/LICENSE-rime-frost.txt
+        content/dictionaries/NOTICE-rime-frost.txt
         content/dictionaries/common-english-words.txt)
 list(APPEND ASSETS_SOURCES ${DICTIONARY_SOURCES})
 

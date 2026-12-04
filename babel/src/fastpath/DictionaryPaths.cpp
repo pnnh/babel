@@ -23,4 +23,13 @@ std::filesystem::path DictionaryPaths::conventionalStaticBigramsFilePath() {
   return conventionalDictionaryDirectory() / "static-bigrams.tsv";
 }
 
+std::filesystem::path DictionaryPaths::conventionalDictionaryDbPath() {
+  const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  return std::filesystem::path(appData.toStdString()) / "dictionary.sqlite3";
+}
+
+std::filesystem::path DictionaryPaths::conventionalDictionaryVersionFilePath() {
+  return conventionalDictionaryDirectory() / ".bundled-dict-version";
+}
+
 }  // namespace babel::fastpath

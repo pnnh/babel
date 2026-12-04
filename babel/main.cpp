@@ -19,37 +19,28 @@
 #include <thread>
 
 #include "babel/src/fastpath/DictionaryPaths.h"
+#include "babel/src/fastpath/RimeDictLoader.h"
 #include "babel/src/ipc/UnixDomainSocketServer.h"
 #include "babel/src/logging/DaemonLogger.h"
 #include "babel/src/session/SessionController.h"
 
 namespace {
 
-/// 首次启动时若约定词库目录下不存在任何 .dict.yaml 文件，则从随包内嵌资源复制初始副本
+/// 017-rime-frost-dictionary-upgrade（T005）：首次启动或随包词库版本变化时，从内嵌
+/// Qt 资源覆盖部署随包词库与许可声明文件、删除旧署名文件并清理派生索引库，仅在全部
+/// 成功后写入版本哨兵（绝不触碰 `user_lexicon.sqlite3`、`common-english-words.txt`、
+/// `static-bigrams.tsv` 或用户自定义 `.dict.yaml`）。
 void deployBundledDictionariesIfNeeded() {
   const std::filesystem::path destDir = babel::fastpath::DictionaryPaths::conventionalDictionaryDirectory();
+  const std::string expectedVersion = babel::fastpath::DictionaryPaths::kBundledDictionaryVersion;
 
-  std::error_code ec;
-  bool hasDictFile = false;
-  if (std::filesystem::exists(destDir, ec) && !ec) {
-    for (const auto &entry : std::filesystem::directory_iterator(destDir, ec)) {
-      if (ec) {
-        break;
-      }
-      const std::string name = entry.path().filename().string();
-      static constexpr char kSuffix[] = ".dict.yaml";
-      static constexpr std::size_t kSuffixLen = std::char_traits<char>::length(kSuffix);
-      if (name.size() > kSuffixLen && name.compare(name.size() - kSuffixLen, kSuffixLen, kSuffix) == 0) {
-        hasDictFile = true;
-        break;
-      }
-    }
-  }
-  if (hasDictFile) {
-    spdlog::info("main: 约定词库目录已存在词库文件，跳过随包资产首次部署（{}）", destDir.string());
+  if (!babel::fastpath::RimeDictLoader::needsBundledDictionarySync(destDir, expectedVersion)) {
+    spdlog::info("main: 约定词库目录已与随包版本 {} 同步，跳过覆盖部署与索引重建（{}）",
+                 expectedVersion, destDir.string());
     return;
   }
 
+  std::error_code ec;
   std::filesystem::create_directories(destDir, ec);
   if (ec) {
     spdlog::error("main: 创建约定词库目录失败 {}: {}", destDir.string(), ec.message());
@@ -60,25 +51,52 @@ void deployBundledDictionariesIfNeeded() {
       "base.dict.yaml",
       "ext.dict.yaml",
       "8105.dict.yaml",
-      "LICENSE-rime-ice.txt",
-      "NOTICE-rime-ice.txt",
+      "LICENSE-rime-frost.txt",
+      "NOTICE-rime-frost.txt",
   };
   int copiedCount = 0;
+  bool allCopied = true;
   for (const char *fileName : kBundledFiles) {
     QFile src(QStringLiteral(":/qt/qml/quick/content/dictionaries/%1").arg(QString::fromLatin1(fileName)));
     if (!src.exists()) {
-      spdlog::warn("main: 内嵌词库资源缺失，跳过 {}", fileName);
+      spdlog::warn("main: 内嵌词库资源缺失，无法部署 {}", fileName);
+      allCopied = false;
       continue;
     }
     const std::filesystem::path destPath = destDir / fileName;
-    QFile::remove(QString::fromStdString(destPath.string()));
-    if (!src.copy(QString::fromStdString(destPath.string()))) {
+    std::filesystem::remove(destPath, ec);
+    const QString destPathQStr = QString::fromStdString(destPath.string());
+    if (!src.copy(destPathQStr)) {
       spdlog::warn("main: 复制内嵌词库资源到约定目录失败 {} -> {}", fileName, destPath.string());
+      allCopied = false;
       continue;
     }
+    QFile::setPermissions(destPathQStr,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup |
+                              QFileDevice::ReadOther);
     ++copiedCount;
   }
-  spdlog::info("main: 已将 {} 个随包词库资产文件首次部署到约定目录 {}", copiedCount, destDir.string());
+
+  static constexpr const char *kLegacyNoticeFiles[] = {
+      "LICENSE-rime-ice.txt",
+      "NOTICE-rime-ice.txt",
+  };
+  for (const char *legacyFile : kLegacyNoticeFiles) {
+    std::filesystem::remove(destDir / legacyFile, ec);
+  }
+
+  const bool dbResetOk = babel::fastpath::RimeDictLoader::resetDictionaryIndexDatabase(
+      babel::fastpath::DictionaryPaths::conventionalDictionaryDbPath());
+
+  if (allCopied && dbResetOk) {
+    babel::fastpath::RimeDictLoader::writeBundledDictionaryVersion(
+        babel::fastpath::DictionaryPaths::conventionalDictionaryVersionFilePath(), expectedVersion);
+    spdlog::info("main: 已将 {} 个随包词库资产文件同步至约定目录并标记版本 {}（{}）",
+                 copiedCount, expectedVersion, destDir.string());
+  } else {
+    spdlog::warn("main: 随包词库同步未完全成功（copied={}/{}, dbResetOk={}），暂不写入版本哨兵以便下次重试",
+                 copiedCount, 5, dbResetOk);
+  }
 }
 
 /// 独立部署随包高频英文常用词表
