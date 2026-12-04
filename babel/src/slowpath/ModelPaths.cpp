@@ -57,7 +57,16 @@ std::filesystem::path ModelPaths::conventionalModelDirectory() {
 }
 
 std::filesystem::path ModelPaths::conventionalModelFilePath() {
-  return conventionalModelDirectory() / "qwen2.5-3b-instruct-q4_k_m.gguf";
+  return conventionalModelDirectory() / kMediumSlowPathModelFileName;
+}
+
+const std::vector<std::string> &ModelPaths::supportedSlowPathModelFileNames() {
+  static const std::vector<std::string> kSupported = {
+      kLowSlowPathModelFileName,
+      kMediumSlowPathModelFileName,
+      kHighSlowPathModelFileName,
+  };
+  return kSupported;
 }
 
 std::filesystem::path ModelPaths::resolveModelFilePath() {
@@ -72,16 +81,42 @@ std::filesystem::path ModelPaths::resolveModelFilePath() {
     return standardPath;
   }
 
+  // 若本地尚未放置 7B 默认模型，尝试回退到同目录 3B 低配模型
+  const auto lowFallbackPath = conventionalModelDirectory() / kLowSlowPathModelFileName;
+  if (std::filesystem::exists(lowFallbackPath, ec) && !ec) {
+    return lowFallbackPath;
+  }
+
   // 历史 AppDataLocation 回退兼容（~/Library/Application Support/Babel/models）
   const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  const auto legacyPath = std::filesystem::path(appData.toStdString()) / "models" / "qwen2.5-3b-instruct-q4_k_m.gguf";
-  if (std::filesystem::exists(legacyPath, ec) && !ec) {
-    std::cerr << "[ModelPaths] Warning: Using legacy model path: " << legacyPath.string()
+  const auto legacyMediumPath =
+      std::filesystem::path(appData.toStdString()) / "models" / kMediumSlowPathModelFileName;
+  if (std::filesystem::exists(legacyMediumPath, ec) && !ec) {
+    std::cerr << "[ModelPaths] Warning: Using legacy model path: " << legacyMediumPath.string()
               << ". Please migrate to ~/.local/models/" << std::endl;
-    return legacyPath;
+    return legacyMediumPath;
+  }
+  const auto legacyLowPath =
+      std::filesystem::path(appData.toStdString()) / "models" / kLowSlowPathModelFileName;
+  if (std::filesystem::exists(legacyLowPath, ec) && !ec) {
+    std::cerr << "[ModelPaths] Warning: Using legacy model path: " << legacyLowPath.string()
+              << ". Please migrate to ~/.local/models/" << std::endl;
+    return legacyLowPath;
   }
 
   return standardPath;
+}
+
+std::filesystem::path ModelPaths::conventionalRerankerModelFilePath() {
+  return conventionalModelDirectory() / kRerankerModelFileName;
+}
+
+std::filesystem::path ModelPaths::resolveRerankerModelFilePath() {
+  const char *envPath = std::getenv("BABEL_RERANKER_MODEL_PATH");
+  if (envPath && envPath[0] != '\0') {
+    return expandTilde(envPath);
+  }
+  return conventionalRerankerModelFilePath();
 }
 
 }  // namespace babel::slowpath

@@ -48,36 +48,28 @@ std::vector<ModelDescriptor> ModelCatalog::scan() {
     return result;
   }
 
-  for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
-    if (ec) {
-      break;
-    }
-    if (!entry.is_regular_file()) {
-      continue;
-    }
-    const std::string fileName = entry.path().filename().string();
-    static constexpr char kSuffix[] = ".gguf";
-    static constexpr std::size_t kSuffixLen = std::char_traits<char>::length(kSuffix);
-    if (fileName.size() <= kSuffixLen ||
-        toLower(fileName).compare(fileName.size() - kSuffixLen, kSuffixLen, kSuffix) != 0) {
+  // 仅收录硬编码支持的慢流 Qwen2.5 白名单模型（按 Low -> Medium -> High 顺序），
+  // 自动忽略 gemma 等无关模型以及 0.5B/1.5B 等非慢流整句生成模型。
+  for (const auto &fileName : ModelPaths::supportedSlowPathModelFileNames()) {
+    const std::filesystem::path path = dir / fileName;
+    std::error_code fileEc;
+    if (!std::filesystem::is_regular_file(path, fileEc) || fileEc) {
       continue;
     }
 
     ModelDescriptor descriptor;
-    descriptor.filePath = entry.path();
+    descriptor.filePath = path;
     descriptor.fileName = QString::fromStdString(fileName);
     std::error_code sizeEc;
-    descriptor.sizeBytes = static_cast<int64_t>(std::filesystem::file_size(entry.path(), sizeEc));
+    descriptor.sizeBytes = static_cast<int64_t>(std::filesystem::file_size(path, sizeEc));
     if (sizeEc) {
       descriptor.sizeBytes = 0;
     }
     descriptor.tierHint = ModelCatalog::classifyTierByFileName(descriptor.fileName);
-    descriptor.availability = checkGgufMagic(entry.path());
+    descriptor.availability = checkGgufMagic(path);
     result.push_back(std::move(descriptor));
   }
 
-  std::sort(result.begin(), result.end(),
-            [](const ModelDescriptor &a, const ModelDescriptor &b) { return a.fileName < b.fileName; });
   return result;
 }
 

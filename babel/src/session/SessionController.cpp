@@ -20,6 +20,7 @@
 #include "babel/src/fastpath/DictionarySchema.h"
 #include "babel/src/fastpath/EnglishWordList.h"
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/HybridContextReranker.h"
 #include "babel/src/fastpath/RimeDictLoader.h"
 #include "babel/src/fastpath/StatisticalContextReranker.h"
 #include "babel/src/inject/ClipboardWriter.h"
@@ -168,8 +169,15 @@ void SessionController::bootstrapPlatformDefaults() {
   m_userLexiconStore = std::make_shared<babel::fastpath::UserLexiconStore>(
       babel::fastpath::DictionaryPaths::conventionalUserLexiconDbPath(),
       babel::fastpath::DictionaryPaths::conventionalStaticBigramsFilePath());
-  m_contextReranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(m_userLexiconStore);
+  auto neuralPredictor = std::make_shared<babel::fastpath::LlamaNeuralContextPredictor>(
+      babel::slowpath::ModelPaths::resolveRerankerModelFilePath());
+  m_neuralContextCache = std::make_shared<babel::fastpath::NeuralContextCache>(
+      std::move(neuralPredictor), babel::fastpath::NeuralContextCache::kDefaultCacheCapacity,
+      m_neuralRerankerEnabled);
+  m_contextReranker =
+      std::make_shared<babel::fastpath::HybridContextReranker>(m_userLexiconStore, m_neuralContextCache);
   emit userLexiconChanged();
+  emit neuralRerankerStateChanged();
 
   const auto defaultModelPath = babel::slowpath::ModelPaths::resolveModelFilePath();
   const auto defaultModelFileName = QString::fromStdString(defaultModelPath.filename().string());
@@ -210,6 +218,10 @@ void SessionController::setSharedFastCorrector(std::shared_ptr<babel::fastpath::
 
 void SessionController::setUserLexiconStore(std::shared_ptr<babel::fastpath::UserLexiconStore> store) {
   m_userLexiconStore = std::move(store);
+  if (m_neuralContextCache) {
+    m_contextReranker =
+        std::make_shared<babel::fastpath::HybridContextReranker>(m_userLexiconStore, m_neuralContextCache);
+  }
   emit userLexiconChanged();
   if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
     submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
@@ -221,6 +233,56 @@ void SessionController::setContextReranker(std::shared_ptr<babel::fastpath::ICon
   if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
     submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
   }
+}
+
+void SessionController::setNeuralContextPredictor(
+    std::shared_ptr<babel::fastpath::INeuralContextPredictor> predictor) {
+  m_neuralContextCache = predictor
+                             ? std::make_shared<babel::fastpath::NeuralContextCache>(
+                                   std::move(predictor), babel::fastpath::NeuralContextCache::kDefaultCacheCapacity,
+                                   m_neuralRerankerEnabled)
+                             : nullptr;
+  m_contextReranker =
+      std::make_shared<babel::fastpath::HybridContextReranker>(m_userLexiconStore, m_neuralContextCache);
+  emit neuralRerankerStateChanged();
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+    emit imeCompositionChanged();
+  }
+}
+
+bool SessionController::neuralRerankerEnabled() const { return m_neuralRerankerEnabled; }
+
+void SessionController::setNeuralRerankerEnabled(bool enabled) {
+  if (m_neuralRerankerEnabled == enabled) {
+    return;
+  }
+  m_neuralRerankerEnabled = enabled;
+  if (m_neuralContextCache) {
+    m_neuralContextCache->setEnabled(enabled);
+  }
+  emit neuralRerankerStateChanged();
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+    emit imeCompositionChanged();
+  }
+}
+
+bool SessionController::neuralRerankerAvailable() const {
+  return m_neuralContextCache && m_neuralContextCache->isAvailable();
+}
+
+QString SessionController::neuralRerankerModelName() const {
+  return m_neuralContextCache ? QString::fromStdString(m_neuralContextCache->modelName()) : QString();
+}
+
+void SessionController::triggerNeuralPrefetch(const babel::fastpath::ContextWindow &ctx) {
+  if (!m_neuralContextCache || !m_neuralContextCache->isEnabled() || !m_neuralContextCache->isAvailable() ||
+      ctx.precedingTokens.empty()) {
+    return;
+  }
+  const auto [key, prompt] = babel::fastpath::NeuralContextCache::formatPromptAndKey(ctx);
+  m_neuralContextCache->prefetchAsync(key, prompt);
 }
 
 int SessionController::userLexiconEntryCount() const {
@@ -598,6 +660,20 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
     const auto ctx = buildContextWindow(lattice, lattice.currentTokenIndex);
     m_contextReranker->rerank(
         ctx, lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)].candidates);
+    triggerNeuralPrefetch(ctx);
+  } else if (!lattice.cells.empty()) {
+    // 尾随空格等词边界场景：在进入下一个字母前提前在后台预热前驱语境概率分布
+    int tokensBeforeCursor = 0;
+    for (const auto &cell : lattice.cells) {
+      if (cell.tokenEnd <= effectiveCursor) {
+        ++tokensBeforeCursor;
+      } else {
+        break;
+      }
+    }
+    if (tokensBeforeCursor > 0) {
+      triggerNeuralPrefetch(buildContextWindow(lattice, tokensBeforeCursor));
+    }
   }
 
   if (text != m_lastCandidateText || lattice.currentTokenIndex != m_lastAnchorTokenIndex) {
@@ -758,6 +834,7 @@ void SessionController::selectCandidate(int number) {
     m_userLexiconStore->recordSelection(ctx.immediatePrevToken(), selected.toStdString());
     emit userLexiconChanged();
   }
+  triggerNeuralPrefetch(buildContextWindow(m_normalizedCandidate.lattice, tokenIdx + 1));
   // 选词后立即收起当前词候选栏，避免误触发后续数字或阻塞继续输入
   m_candidatesDismissedByEsc = true;
   // 非破坏性纠偏：保持原始输入文本不变，仅刷新调试预览、快流结果与慢流防抖任务

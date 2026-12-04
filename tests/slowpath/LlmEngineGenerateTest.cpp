@@ -111,3 +111,29 @@ TEST(LlmEngineGenerateTest, GenerateIncludeLearningTipTrueWhenSeparatorPresentTe
   const QString beforeSeparator = output.left(idx).trimmed();
   EXPECT_FALSE(beforeSeparator.isEmpty());
 }
+
+TEST(LlmEngineGenerateTest, GeneratesCompleteChineseWithoutDroppingNounOn3BAndDefaultModel) {
+  QCoreApplication::setApplicationName(QStringLiteral("Babel"));
+
+  const auto lowPath = babel::slowpath::ModelPaths::conventionalModelDirectory() /
+                       babel::slowpath::ModelPaths::kLowSlowPathModelFileName;
+  const auto defaultPath = babel::slowpath::ModelPaths::conventionalModelFilePath();
+
+  babel::slowpath::LlmEngine lowEngine(lowPath);
+  babel::slowpath::LlmEngine defaultEngine(defaultPath);
+  if (!lowEngine.modelAvailable() && !defaultEngine.modelAvailable()) {
+    GTEST_SKIP() << "本地未放置真实 3B 或 7B 模型文件，跳过完整名词保留回归验证。";
+  }
+
+  if (lowEngine.modelAvailable()) {
+    const QString out3b = lowEngine.generate(QStringLiteral("please send me a letter"));
+    EXPECT_FALSE(out3b.isEmpty());
+    EXPECT_TRUE(out3b.contains(QStringLiteral("信"))) << "3B actual output: " << out3b.toStdString();
+  }
+
+  if (defaultEngine.modelAvailable()) {
+    const QString outDefault = defaultEngine.generate(QStringLiteral("please send me a letter"));
+    EXPECT_FALSE(outDefault.isEmpty());
+    EXPECT_TRUE(outDefault.contains(QStringLiteral("信"))) << "7B actual output: " << outDefault.toStdString();
+  }
+}

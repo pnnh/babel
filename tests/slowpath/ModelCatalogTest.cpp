@@ -36,56 +36,35 @@ std::filesystem::path isolatedModelDirectoryFor(const char *testCaseName) {
 
 }  // namespace
 
-TEST(ModelCatalogTest, ScanEnumeratesAllGgufFilesInConventionalDirectory) {
+TEST(ModelCatalogTest, ScanEnumeratesHardcodedQwenSlowPathAllowlistOnly) {
   const auto dir = isolatedModelDirectoryFor("Enumerate");
-  writeFile(dir / "qwen2.5-3b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "qwen2.5-14b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  writeFile(dir / "qwen2.5-3b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  writeFile(dir / "qwen2.5-7b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  // 无关模型与专职/历史小模型不应进入慢流模型切换列表
+  writeFile(dir / "gemma-4-E2B-it-Q4_K_M.gguf", std::string("GGUF") + std::string(100, '\0'));
+  writeFile(dir / "qwen2.5-0.5b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  writeFile(dir / "qwen2.5-1.5b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  writeFile(dir / "mystery-model.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "not-a-model.txt", "ignored, not .gguf");
 
   const auto models = ModelCatalog::scan();
-  ASSERT_EQ(models.size(), 2u);
+  ASSERT_EQ(models.size(), 3u);
+  EXPECT_EQ(models[0].fileName.toStdString(), "qwen2.5-3b-instruct-q4_k_m.gguf");
+  EXPECT_EQ(models[0].tierHint, ModelDescriptor::TierHint::Low);
+  EXPECT_EQ(models[1].fileName.toStdString(), "qwen2.5-7b-instruct-q4_k_m.gguf");
+  EXPECT_EQ(models[1].tierHint, ModelDescriptor::TierHint::Medium);
+  EXPECT_EQ(models[2].fileName.toStdString(), "qwen2.5-14b-instruct-q4_k_m.gguf");
+  EXPECT_EQ(models[2].tierHint, ModelDescriptor::TierHint::High);
 
   std::filesystem::remove_all(dir);
 }
 
-TEST(ModelCatalogTest, TierHintClassifiesByFilenameKeyword) {
+TEST(ModelCatalogTest, TierHintClassifiesAllowedSlowPathModels) {
   const auto dir = isolatedModelDirectoryFor("TierHint");
   writeFile(dir / "qwen2.5-3b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "qwen2.5-7b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "qwen2.5-14b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
-  writeFile(dir / "qwen2.5-32b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
-  writeFile(dir / "mystery-model.gguf", std::string("GGUF") + std::string(100, '\0'));
-
-  const auto models = ModelCatalog::scan();
-  ASSERT_EQ(models.size(), 5u);
-
-  const auto findByName = [&models](const std::string &name) -> const ModelDescriptor * {
-    for (const auto &m : models) {
-      if (m.fileName.toStdString() == name) return &m;
-    }
-    return nullptr;
-  };
-
-  ASSERT_NE(findByName("qwen2.5-3b-instruct-q4_k_m.gguf"), nullptr);
-  EXPECT_EQ(findByName("qwen2.5-3b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::Low);
-  EXPECT_EQ(findByName("qwen2.5-7b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::Medium);
-  // 本特性变更（research.md §5）：14B 现为新高配推荐，原 Medium 判定已不再适用。
-  EXPECT_EQ(findByName("qwen2.5-14b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::High);
-  EXPECT_EQ(findByName("qwen2.5-32b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::High);
-  EXPECT_EQ(findByName("mystery-model.gguf")->tierHint, ModelDescriptor::TierHint::Unknown);
-
-  std::filesystem::remove_all(dir);
-}
-
-TEST(ModelCatalogTest, GgufMagicHeaderValidationDeterminesAvailability) {
-  const auto dir = isolatedModelDirectoryFor("MagicHeader");
-  // 合法 GGUF 文件头魔数 "GGUF" -> Unverified（研究阶段已决策，仍需真正加载才能
-  // 升级为 Verified）。
-  writeFile(dir / "valid-looking.gguf", std::string("GGUF") + std::string(100, '\0'));
-  // 文件头魔数不匹配 -> KnownUnloadable（仍可被选中以触发 FR-013 回退链路）。
-  writeFile(dir / "corrupted.gguf", "NOTAGGUFFILE_______________________");
-  // 文件过短（不足 4 字节）同样视为校验失败 -> KnownUnloadable。
-  writeFile(dir / "too-short.gguf", "AB");
 
   const auto models = ModelCatalog::scan();
   ASSERT_EQ(models.size(), 3u);
@@ -97,9 +76,36 @@ TEST(ModelCatalogTest, GgufMagicHeaderValidationDeterminesAvailability) {
     return nullptr;
   };
 
-  EXPECT_EQ(findByName("valid-looking.gguf")->availability, ModelDescriptor::Availability::Unverified);
-  EXPECT_EQ(findByName("corrupted.gguf")->availability, ModelDescriptor::Availability::KnownUnloadable);
-  EXPECT_EQ(findByName("too-short.gguf")->availability, ModelDescriptor::Availability::KnownUnloadable);
+  ASSERT_NE(findByName("qwen2.5-3b-instruct-q4_k_m.gguf"), nullptr);
+  EXPECT_EQ(findByName("qwen2.5-3b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::Low);
+  EXPECT_EQ(findByName("qwen2.5-7b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::Medium);
+  EXPECT_EQ(findByName("qwen2.5-14b-instruct-q4_k_m.gguf")->tierHint, ModelDescriptor::TierHint::High);
+
+  std::filesystem::remove_all(dir);
+}
+
+TEST(ModelCatalogTest, GgufMagicHeaderValidationDeterminesAvailability) {
+  const auto dir = isolatedModelDirectoryFor("MagicHeader");
+  // 合法 GGUF 文件头魔数 "GGUF" -> Unverified
+  writeFile(dir / "qwen2.5-3b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
+  // 文件头魔数不匹配 -> KnownUnloadable
+  writeFile(dir / "qwen2.5-7b-instruct-q4_k_m.gguf", "NOTAGGUFFILE_______________________");
+  // 文件过短（不足 4 字节）同样视为校验失败 -> KnownUnloadable
+  writeFile(dir / "qwen2.5-14b-instruct-q4_k_m.gguf", "AB");
+
+  const auto models = ModelCatalog::scan();
+  ASSERT_EQ(models.size(), 3u);
+
+  const auto findByName = [&models](const std::string &name) -> const ModelDescriptor * {
+    for (const auto &m : models) {
+      if (m.fileName.toStdString() == name) return &m;
+    }
+    return nullptr;
+  };
+
+  EXPECT_EQ(findByName("qwen2.5-3b-instruct-q4_k_m.gguf")->availability, ModelDescriptor::Availability::Unverified);
+  EXPECT_EQ(findByName("qwen2.5-7b-instruct-q4_k_m.gguf")->availability, ModelDescriptor::Availability::KnownUnloadable);
+  EXPECT_EQ(findByName("qwen2.5-14b-instruct-q4_k_m.gguf")->availability, ModelDescriptor::Availability::KnownUnloadable);
 
   std::filesystem::remove_all(dir);
 }
@@ -164,13 +170,14 @@ TEST(ModelCatalogTest, TierDebounceWindowMapsEachTierToDocumentedMilliseconds) {
   EXPECT_EQ(ModelCatalog::tierDebounceWindow(ModelDescriptor::TierHint::Unknown), std::chrono::milliseconds(200));
 }
 
-TEST(ModelCatalogTest, LegacySmallModelFilesInDirectoryAreEnumeratedWithoutPairingErrors) {
+TEST(ModelCatalogTest, DedicatedSmallRerankerAndLegacySmallFilesAreExcludedFromSlowPathScan) {
   const auto dir = isolatedModelDirectoryFor("LegacySmallFiles");
   writeFile(dir / "qwen2.5-0.5b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "qwen2.5-1.5b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
   writeFile(dir / "qwen2.5-7b-instruct-q4_k_m.gguf", std::string("GGUF") + std::string(100, '\0'));
 
   const auto models = ModelCatalog::scan();
-  EXPECT_EQ(models.size(), 3u);
+  ASSERT_EQ(models.size(), 1u);
+  EXPECT_EQ(models[0].fileName.toStdString(), "qwen2.5-7b-instruct-q4_k_m.gguf");
   std::filesystem::remove_all(dir);
 }

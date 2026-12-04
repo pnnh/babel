@@ -163,8 +163,50 @@ Rectangle {
             }
         }
 
+        // 016-neural-context-reranker（T010）：轻量本地语义上下文重排开关与模型可用性状态展示
+        Row {
+            width: parent.width
+            spacing: 8
+            Rectangle {
+                id: neuralRerankerToggle
+                width: 36
+                height: 20
+                radius: 10
+                anchors.verticalCenter: parent.verticalCenter
+                color: SessionController.neuralRerankerEnabled ? "#4caf50" : "#555555"
+
+                Rectangle {
+                    width: 16
+                    height: 16
+                    radius: 8
+                    color: "#ffffff"
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: SessionController.neuralRerankerEnabled ? parent.width - width - 2 : 2
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: SessionController.neuralRerankerEnabled = !SessionController.neuralRerankerEnabled
+                }
+            }
+            Text {
+                width: parent.width - neuralRerankerToggle.width - parent.spacing
+                anchors.verticalCenter: parent.verticalCenter
+                wrapMode: Text.Wrap
+                text: "轻量语义重排（"
+                      + (SessionController.neuralRerankerAvailable
+                             ? ("已就绪：" + SessionController.neuralRerankerModelName)
+                             : "未检测到轻量模型，当前使用统计重排")
+                      + "）"
+                color: "#aaaaaa"
+                font.pixelSize: 12
+            }
+        }
+
 
         Text {
+            width: parent.width
+            wrapMode: Text.WordWrap
             text: "本地模型目录文件（点选切换，耗时操作，热切换期间慢流暂不可用）"
             color: "#aaaaaa"
             font.pixelSize: 13

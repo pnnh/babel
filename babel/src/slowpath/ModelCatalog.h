@@ -41,7 +41,8 @@ struct ActiveModelRuntimeState {
   QString lastFallbackNotice;  ///< 为空字符串时 QML 不展示该提示
 };
 
-/// 本地模型目录扫描与档位识别工具：枚举 `ModelPaths::conventionalModelDirectory()` 下全部 `*.gguf` 文件。
+/// 本地模型目录扫描与档位识别工具：按 `ModelPaths::supportedSlowPathModelFileNames()` 白名单
+/// 枚举 `ModelPaths::conventionalModelDirectory()` 下可用的慢流 Qwen2.5 模型（过滤无关模型与专职小模型）。
 class ModelCatalog {
  public:
   static std::vector<ModelDescriptor> scan();

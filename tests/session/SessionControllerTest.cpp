@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/NeuralContextCache.h"
+#include "babel/src/fastpath/NeuralContextPredictor.h"
 #include "babel/src/fastpath/StatisticalContextReranker.h"
 #include "babel/src/fastpath/UserLexiconStore.h"
 #include "babel/src/inject/ClipboardWriter.h"
@@ -701,4 +703,169 @@ TEST(SessionControllerTest, ContextRerankingLearnsPersistsAcrossRestartAndClears
   }
 
   std::filesystem::remove_all(tempDir, ec);
+}
+
+namespace {
+
+class ConfigurableSessionPredictor final : public babel::fastpath::INeuralContextPredictor {
+ public:
+  ConfigurableSessionPredictor(bool available, std::chrono::milliseconds delay,
+                               std::unordered_map<std::string, std::unordered_map<std::string, double>> probs)
+      : m_available(available), m_delay(delay), m_probs(std::move(probs)) {}
+
+  bool isAvailable() const noexcept override { return m_available; }
+  std::string modelName() const override { return m_available ? "qwen2.5-0.5b-mock.gguf" : ""; }
+
+  std::optional<babel::fastpath::NeuralPredictionSnapshot> predictNextTokenProbs(
+      const std::string &promptText) override {
+    if (!m_available) {
+      return std::nullopt;
+    }
+    if (m_delay.count() > 0) {
+      std::this_thread::sleep_for(m_delay);
+    }
+    babel::fastpath::NeuralPredictionSnapshot snap;
+    const auto it = m_probs.find(promptText);
+    if (it != m_probs.end()) {
+      snap.pieceProbs = it->second;
+    }
+    return snap;
+  }
+
+ private:
+  bool m_available;
+  std::chrono::milliseconds m_delay;
+  std::unordered_map<std::string, std::unordered_map<std::string, double>> m_probs;
+};
+
+bool waitForSessionCacheKey(const babel::fastpath::NeuralContextCache &cache,
+                            const babel::fastpath::ContextWindow &ctx) {
+  const auto [key, prompt] = babel::fastpath::NeuralContextCache::formatPromptAndKey(ctx);
+  (void)prompt;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (cache.lookup(key) != nullptr) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(SessionControllerTest, NeuralRerankerZeroJitterPrefetchToggleFallbackAndImkitSharing) {
+  ensureCoreApplication();
+  const std::vector<babel::fastpath::DictionaryEntry> dict = {
+      {0, "我", "wo", "w", 100.0},
+      {0, "河", "he", "h", 150.0},
+      {0, "和", "he", "h", 120.0},
+  };
+  const auto makeCorrector = [&]() {
+    return std::make_shared<babel::fastpath::FastCorrector>(
+        dict, babel::fastpath::EnglishWordList::fromWords({"he", "hello", "today"}));
+  };
+
+  // 1) 不可用模型静默降级（SC-004）
+  {
+    auto store = std::make_shared<babel::fastpath::UserLexiconStore>();
+    auto unavailablePredictor = std::make_shared<ConfigurableSessionPredictor>(
+        false, std::chrono::milliseconds(0),
+        std::unordered_map<std::string, std::unordered_map<std::string, double>>{});
+    SessionController controller;
+    controller.setSharedFastCorrector(makeCorrector());
+    controller.setUserLexiconStore(store);
+    controller.setNeuralContextPredictor(unavailablePredictor);
+
+    EXPECT_FALSE(controller.neuralRerankerAvailable());
+    EXPECT_TRUE(controller.neuralRerankerModelName().isEmpty());
+    controller.submitKeystrokes(QStringLiteral("wo he"), 5);
+    ASSERT_GE(controller.currentCandidates().size(), 1);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+  }
+
+  // 2) 慢预测器零跳变 + 冷启动语义跨类浮升 + 开关控制 + 个人习惯反超 + IMKit 实时共享
+  {
+    auto store = std::make_shared<babel::fastpath::UserLexiconStore>();
+    auto slowPredictor = std::make_shared<ConfigurableSessionPredictor>(
+        true, std::chrono::milliseconds(100),
+        std::unordered_map<std::string, std::unordered_map<std::string, double>>{
+            {"我", {{"和", 0.90}}},
+            {"wo ", {{"和", 0.85}}},
+        });
+
+    SessionController controller;
+    controller.setSharedFastCorrector(makeCorrector());
+    controller.setUserLexiconStore(store);
+    controller.setNeuralContextPredictor(slowPredictor);
+
+    EXPECT_TRUE(controller.neuralRerankerEnabled());
+    EXPECT_TRUE(controller.neuralRerankerAvailable());
+    EXPECT_EQ(controller.neuralRerankerModelName(), QStringLiteral("qwen2.5-0.5b-mock.gguf"));
+
+    int candidatesChangedSignals = 0;
+    QObject::connect(&controller, &SessionController::currentCandidatesChanged, &controller,
+                     [&candidatesChangedSignals]() { ++candidatesChangedSignals; });
+
+    // A) 未命中时即时渲染 013 基线（英文 "he" 居首），等待后台完成后绝不发出额外跳变信号（SC-002）
+    controller.submitKeystrokes(QStringLiteral("wo he"), 5);
+    ASSERT_GE(controller.currentCandidates().size(), 3);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+    const int signalCountAtRender = candidatesChangedSignals;
+
+    ASSERT_TRUE(waitForSessionCacheKey(*controller.neuralContextCache(),
+                                       babel::fastpath::ContextWindow{{"wo"}}));
+    EXPECT_EQ(candidatesChangedSignals, signalCountAtRender);
+    // 仍展示未跳变的当前页面（直至下次交互输入）
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+
+    // B) 下一轮击键命中缓存："he 和" 突破 ExactEnglish 浮升至首位，策略 A 原文保留不变（SC-001）
+    controller.submitKeystrokes(QStringLiteral("wo "), 3);
+    controller.submitKeystrokes(QStringLiteral("wo he"), 5);
+    EXPECT_EQ(controller.debugPreviewText().toStdString(), "wo he");
+    ASSERT_GE(controller.currentCandidates().size(), 2);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he 和");
+
+    // C) 关闭开关即刻退回 013/015 基线，开启立即恢复（SC-004）
+    controller.setNeuralRerankerEnabled(false);
+    EXPECT_FALSE(controller.neuralRerankerEnabled());
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+    controller.setNeuralRerankerEnabled(true);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he 和");
+
+    // D) IMKit (`handleImeKeyDown`) 实时共享预热缓存与开关（SC-005）
+    controller.resetImeSession();
+    controller.handleImeKeyDown(0, "w");
+    controller.handleImeKeyDown(0, "o");
+    controller.handleImeKeyDown(0, "1");  // 选 "我" 触发 "我" 后缀预热
+    ASSERT_TRUE(waitForSessionCacheKey(*controller.neuralContextCache(),
+                                       babel::fastpath::ContextWindow{{"我"}}));
+    controller.handleImeKeyDown(49, " ");
+    controller.handleImeKeyDown(0, "h");
+    const auto imeResp = controller.handleImeKeyDown(0, "e");
+    ASSERT_GE(imeResp.candidates.size(), 2u);
+    EXPECT_EQ(imeResp.candidates[0], "he 和");
+
+    // E) 个人二元习惯反超通用神经先验（"he 河" 目前在第 3 项，手动选中 1 次建立 ("我", "河") 习惯）（SC-003）
+    // 先验证当前序列中 "he 河" 下标（第 1 为 "he 和"，第 2 为 ExactEnglish "he"，第 3 为 "he 河"）
+    ASSERT_GE(imeResp.candidates.size(), 3u);
+    ASSERT_EQ(imeResp.candidates[2], "he 河");
+    controller.handleImeKeyDown(0, "3");  // 选 "he 河"
+
+    controller.resetImeSession();
+    controller.handleImeKeyDown(0, "w");
+    controller.handleImeKeyDown(0, "o");
+    controller.handleImeKeyDown(0, "1");
+    controller.handleImeKeyDown(49, " ");
+    controller.handleImeKeyDown(0, "h");
+    const auto imeAfterPersonal = controller.handleImeKeyDown(0, "e");
+    ASSERT_GE(imeAfterPersonal.candidates.size(), 2u);
+    EXPECT_EQ(imeAfterPersonal.candidates[0], "he 河");
+  }
 }

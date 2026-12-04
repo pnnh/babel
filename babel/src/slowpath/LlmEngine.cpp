@@ -83,11 +83,12 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
   llama_memory_clear(llama_get_memory(m_ctx), true);
 
   static constexpr char kSystemPrompt[] =
-      "你是一个把中英文混杂的草稿整理为自然、通顺简体中文表达的助手。"
-      "只输出改写后的标准简体中文句子，严禁输出繁体中文，不要添加任何解释或前后缀。"
-      "必须严格保留原输入中的全部语义要素（包括时间词、否定词、程度副词、动词和宾语），"
-      "严禁遗漏原句成分，严禁擅自改变句式（如将否定句改为疑问句），严禁续写、扩写或编造原输入中不存在的分句。"
-      "例如输入“I today不是很happy”时，标准中文译写结果应为“我今天不是很高兴”。";
+      "你是一个把中英文混杂或纯英文草稿整理为自然、通顺简体中文表达的助手。"
+      "只输出改写后的标准简体中文句子，不要输出繁体中文，不要添加任何解释或前后缀。"
+      "必须逐成分忠实保留原句中的全部实词与语义要素（包括时间词、否定词、程度副词、动词、量词与中心名词），"
+      "不要漏译实词，不要擅自改变句式，也不要编造原文不存在的分句。"
+      "例如：输入“I today不是很happy”输出“我今天不是很高兴”；"
+      "输入“please send me a letter”输出“请给我寄一封信”。";
 
   static constexpr char kLearningTipInstructionSuffix[] =
       "完成标准中文译写结果后，你还必须紧接着原样输出标记"
@@ -130,8 +131,8 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
 
   auto sparams = llama_sampler_chain_default_params();
   llama_sampler *smpl = llama_sampler_chain_init(sparams);
-  llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.3f));
-  llama_sampler_chain_add(smpl, llama_sampler_init_dist(/*seed=*/0));
+  // 译写改写场景优先确定性，使用贪心解码避免小模型随机抽样次优 token 导致漏字
+  llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
   std::string result;
   for (int i = 0; i < effectiveMaxOutputTokens; ++i) {

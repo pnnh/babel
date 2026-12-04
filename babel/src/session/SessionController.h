@@ -11,6 +11,8 @@
 
 #include "babel/src/fastpath/ContextReranker.h"
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/NeuralContextCache.h"
+#include "babel/src/fastpath/NeuralContextPredictor.h"
 #include "babel/src/fastpath/UserLexiconStore.h"
 #include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
@@ -70,6 +72,11 @@ class SessionController : public QObject {
   Q_PROPERTY(int candidateTotalPages READ candidateTotalPages NOTIFY imeCompositionChanged)
   // 015-context-statistical-reranking：已学习个人选词记忆条数（供设置页展示与清空）
   Q_PROPERTY(int userLexiconEntryCount READ userLexiconEntryCount NOTIFY userLexiconChanged)
+  // 016-neural-context-reranker：独立轻量小模型语义重排开关与可用性状态
+  Q_PROPERTY(bool neuralRerankerEnabled READ neuralRerankerEnabled WRITE setNeuralRerankerEnabled
+                 NOTIFY neuralRerankerStateChanged)
+  Q_PROPERTY(bool neuralRerankerAvailable READ neuralRerankerAvailable NOTIFY neuralRerankerStateChanged)
+  Q_PROPERTY(QString neuralRerankerModelName READ neuralRerankerModelName NOTIFY neuralRerankerStateChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 9;
@@ -109,11 +116,21 @@ class SessionController : public QObject {
   /// 015-context-statistical-reranking：当前已学习的个人选词记忆条目总数。
   int userLexiconEntryCount() const;
 
+  /// 016-neural-context-reranker：轻量本地语义重排开关与就绪状态。
+  bool neuralRerankerEnabled() const;
+  void setNeuralRerankerEnabled(bool enabled);
+  bool neuralRerankerAvailable() const;
+  QString neuralRerankerModelName() const;
+
   /// 供测试/集成装配注入依赖（非 QML 可见），均为非拥有裸指针语义以外的所有权转移。
   void setFastCorrector(std::unique_ptr<babel::fastpath::FastCorrector> corrector);
   void setSharedFastCorrector(std::shared_ptr<babel::fastpath::FastCorrector> corrector);
   void setUserLexiconStore(std::shared_ptr<babel::fastpath::UserLexiconStore> store);
   void setContextReranker(std::shared_ptr<babel::fastpath::IContextReranker> reranker);
+  void setNeuralContextPredictor(std::shared_ptr<babel::fastpath::INeuralContextPredictor> predictor);
+  std::shared_ptr<babel::fastpath::NeuralContextCache> neuralContextCache() const {
+    return m_neuralContextCache;
+  }
   void setDebounceScheduler(std::unique_ptr<babel::slowpath::DebounceScheduler> scheduler);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
   void setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer);
@@ -218,6 +235,8 @@ class SessionController : public QObject {
   void workbenchCommittedTextChanged();
   /// 015-context-statistical-reranking：选词学习写入或一键清空个人记忆后发出
   void userLexiconChanged();
+  /// 016-neural-context-reranker：轻量语义重排开关、模型加载状态变化后发出
+  void neuralRerankerStateChanged();
 
  private:
   void clearImeBuffersOnly();
@@ -226,6 +245,7 @@ class SessionController : public QObject {
   const babel::fastpath::PinyinLatticeCell *anchoredCell() const;
   const babel::fastpath::PinyinLatticeCell *activeCandidateCell() const;
   void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
+  void triggerNeuralPrefetch(const babel::fastpath::ContextWindow &ctx);
   void rebuildDebugPreviewText();
   void refreshNormalizedAndSlowPath();
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
@@ -251,7 +271,9 @@ class SessionController : public QObject {
 
   std::shared_ptr<babel::fastpath::FastCorrector> m_fastCorrector;
   std::shared_ptr<babel::fastpath::UserLexiconStore> m_userLexiconStore;
+  std::shared_ptr<babel::fastpath::NeuralContextCache> m_neuralContextCache;
   std::shared_ptr<babel::fastpath::IContextReranker> m_contextReranker;
+  bool m_neuralRerankerEnabled = true;
   std::unique_ptr<babel::slowpath::DebounceScheduler> m_debounceScheduler;
   // 002-lattice-dict-model-switch（research.md §8）：由 unique_ptr 改为
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例
