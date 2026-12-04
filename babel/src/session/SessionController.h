@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "babel/src/fastpath/ContextReranker.h"
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/UserLexiconStore.h"
 #include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
 #include "babel/src/session/OutputPreviewTypes.h"
@@ -66,6 +68,8 @@ class SessionController : public QObject {
   Q_PROPERTY(QStringList candidateList READ candidateList NOTIFY imeCompositionChanged)
   Q_PROPERTY(int candidatePageIndex READ candidatePageIndex NOTIFY imeCompositionChanged)
   Q_PROPERTY(int candidateTotalPages READ candidateTotalPages NOTIFY imeCompositionChanged)
+  // 015-context-statistical-reranking：已学习个人选词记忆条数（供设置页展示与清空）
+  Q_PROPERTY(int userLexiconEntryCount READ userLexiconEntryCount NOTIFY userLexiconChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 9;
@@ -102,9 +106,14 @@ class SessionController : public QObject {
   /// 当前已展示内容时，立即清空已展示的学习提示内容（FR-008"立即生效"）。
   void setLearningTipEnabled(bool enabled);
 
+  /// 015-context-statistical-reranking：当前已学习的个人选词记忆条目总数。
+  int userLexiconEntryCount() const;
+
   /// 供测试/集成装配注入依赖（非 QML 可见），均为非拥有裸指针语义以外的所有权转移。
   void setFastCorrector(std::unique_ptr<babel::fastpath::FastCorrector> corrector);
   void setSharedFastCorrector(std::shared_ptr<babel::fastpath::FastCorrector> corrector);
+  void setUserLexiconStore(std::shared_ptr<babel::fastpath::UserLexiconStore> store);
+  void setContextReranker(std::shared_ptr<babel::fastpath::IContextReranker> reranker);
   void setDebounceScheduler(std::unique_ptr<babel::slowpath::DebounceScheduler> scheduler);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
   void setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer);
@@ -164,6 +173,8 @@ class SessionController : public QObject {
   /// 热切换至 `filePath` 指定的模型文件（research.md §8）：非 UI 线程构造新
   /// `LlmEngine`，加载失败时按 FR-013 执行级联回退直至低配默认模型。
   Q_INVOKABLE void switchModel(const QString &filePath);
+  /// 015-context-statistical-reranking：一键清空全部个人选词记忆并立即恢复冷启动候选排序。
+  Q_INVOKABLE void clearUserLexiconMemory();
 
   /// 周期性检查 DebounceScheduler 是否应触发慢流生成（由 bootstrapPlatformDefaults()
   /// 启动的轮询定时器驱动，默认构造不自动启动）。
@@ -205,6 +216,8 @@ class SessionController : public QObject {
   void mainWindowActivateRequested();
   /// 内嵌测试台已确认输出或历史记录变更时发出
   void workbenchCommittedTextChanged();
+  /// 015-context-statistical-reranking：选词学习写入或一键清空个人记忆后发出
+  void userLexiconChanged();
 
  private:
   void clearImeBuffersOnly();
@@ -237,6 +250,8 @@ class SessionController : public QObject {
   bool m_learningTipEnabled = true;
 
   std::shared_ptr<babel::fastpath::FastCorrector> m_fastCorrector;
+  std::shared_ptr<babel::fastpath::UserLexiconStore> m_userLexiconStore;
+  std::shared_ptr<babel::fastpath::IContextReranker> m_contextReranker;
   std::unique_ptr<babel::slowpath::DebounceScheduler> m_debounceScheduler;
   // 002-lattice-dict-model-switch（research.md §8）：由 unique_ptr 改为
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例
@@ -254,6 +269,7 @@ class SessionController : public QObject {
   bool m_candidatesDismissedByEsc = false;
   QString m_lastCandidateText;
   int m_lastAnchorTokenIndex = -1;
+  int m_lastCursorPosition = -1;
   bool m_mainWindowVisible = false;
   QString m_workbenchCommittedText;
   QStringList m_workbenchHistory;

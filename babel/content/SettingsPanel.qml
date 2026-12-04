@@ -135,6 +135,34 @@ Rectangle {
             }
         }
 
+        // 015-context-statistical-reranking（T009）：个人选词记忆计数展示与一键清空
+        Row {
+            spacing: 8
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "个人选词记忆（已学习 " + SessionController.userLexiconEntryCount + " 条）"
+                color: "#aaaaaa"
+                font.pixelSize: 12
+            }
+            Rectangle {
+                width: 68
+                height: 24
+                radius: 4
+                color: "#444444"
+                anchors.verticalCenter: parent.verticalCenter
+                Text {
+                    anchors.centerIn: parent
+                    text: "清空记忆"
+                    color: "white"
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: SessionController.clearUserLexiconMemory()
+                }
+            }
+        }
+
 
         Text {
             text: "本地模型目录文件（点选切换，耗时操作，热切换期间慢流暂不可用）"

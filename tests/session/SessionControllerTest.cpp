@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/StatisticalContextReranker.h"
+#include "babel/src/fastpath/UserLexiconStore.h"
 #include "babel/src/inject/ClipboardWriter.h"
 #include "babel/src/session/SessionController.h"
 #include "babel/src/slowpath/DebounceScheduler.h"
@@ -592,4 +594,111 @@ TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWitho
   controller.clearWorkbenchHistory();
   EXPECT_TRUE(controller.workbenchCommittedText().isEmpty());
   EXPECT_TRUE(controller.workbenchHistory().isEmpty());
+}
+
+TEST(SessionControllerTest, ContextRerankingLearnsPersistsAcrossRestartAndClearsCleanly) {
+  ensureCoreApplication();
+  const auto tempDir = std::filesystem::temp_directory_path() / "babel_session_rerank_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+  std::filesystem::create_directories(tempDir, ec);
+  const auto dbPath = tempDir / "user_lexicon.sqlite3";
+
+  const std::vector<babel::fastpath::DictionaryEntry> dict = {
+      {0, "我", "wo", "w", 100.0},
+      {0, "河", "he", "h", 150.0},
+      {0, "和", "he", "h", 120.0},
+  };
+  const auto makeCorrector = [&]() {
+    return std::make_shared<babel::fastpath::FastCorrector>(
+        dict, babel::fastpath::EnglishWordList::fromWords({"he", "hello", "today"}));
+  };
+
+  // 实例 1：冷启动严格按 013 方案 B（"he" 第 1 位，"河" 第 2 位，"和" 第 3 位）
+  {
+    auto store = std::make_shared<babel::fastpath::UserLexiconStore>(dbPath);
+    auto reranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(store);
+
+    SessionController controller;
+    controller.setSharedFastCorrector(makeCorrector());
+    controller.setUserLexiconStore(store);
+    controller.setContextReranker(reranker);
+    EXPECT_EQ(controller.userLexiconEntryCount(), 0);
+
+    int lexiconChangedCount = 0;
+    QObject::connect(&controller, &SessionController::userLexiconChanged, &controller,
+                     [&lexiconChangedCount]() { ++lexiconChangedCount; });
+
+    // 输入 "wo" 并选中 "我"
+    controller.submitKeystrokes(QStringLiteral("wo"), 2);
+    ASSERT_FALSE(controller.currentCandidates().isEmpty());
+    controller.selectCandidate(1);
+    EXPECT_EQ(controller.userLexiconEntryCount(), 1);
+    EXPECT_EQ(lexiconChangedCount, 1);
+
+    // 续打 "wo he"：冷启动下第 1 候选仍为 ExactEnglish "he"，第 3 候选为 "he 和"
+    controller.submitKeystrokes(QStringLiteral("wo he"), 5);
+    ASSERT_GE(controller.currentCandidates().size(), 3);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+    EXPECT_EQ(controller.currentCandidates()[2].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he 和");
+
+    // 策略 A 原文保留检查（未选 he 之前调试预览保留 "我 he"）
+    EXPECT_EQ(controller.debugPreviewText().toStdString(), "我 he");
+
+    // 选中第 3 项 "he 和"，触发 ("我", "和") 即时学习
+    controller.selectCandidate(3);
+    EXPECT_EQ(controller.userLexiconEntryCount(), 3);
+    EXPECT_EQ(lexiconChangedCount, 2);
+  }
+
+  // 实例 2（模拟重启复用同一 SQLite 文件）+ 验证工作台与 IMKit 双向共享及清空立即复位
+  {
+    auto store = std::make_shared<babel::fastpath::UserLexiconStore>(dbPath);
+    auto reranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(store);
+
+    SessionController controller;
+    controller.setSharedFastCorrector(makeCorrector());
+    controller.setUserLexiconStore(store);
+    controller.setContextReranker(reranker);
+    EXPECT_EQ(controller.userLexiconEntryCount(), 3);
+
+    // 工作台路径：输入 "wo" 选 "我" -> "wo he" 时 "he 和" 浮升至第 1 项
+    controller.submitKeystrokes(QStringLiteral("wo"), 2);
+    controller.selectCandidate(1);
+    controller.submitKeystrokes(QStringLiteral("wo he"), 5);
+    ASSERT_GE(controller.currentCandidates().size(), 2);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he 和");
+
+    // 无关前文 "today he"：英文 "he" 仍居首位
+    controller.submitKeystrokes(QStringLiteral("today he"), 8);
+    ASSERT_GE(controller.currentCandidates().size(), 1);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+
+    // 验证 IMKit 路径 (`handleImeKeyDown`) 实时共享同一重排结果
+    controller.resetImeSession();
+    controller.handleImeKeyDown(0, "w");
+    controller.handleImeKeyDown(0, "o");
+    controller.handleImeKeyDown(0, "1");  // 选 "我"
+    controller.handleImeKeyDown(49, " ");
+    controller.handleImeKeyDown(0, "h");
+    const auto imeResp = controller.handleImeKeyDown(0, "e");
+    ASSERT_GE(imeResp.candidates.size(), 2u);
+    EXPECT_EQ(imeResp.candidates[0], "he 和");
+
+    // 点击“清空记忆”：计数立即归 0 且工作台与 IMKit 活跃候选立刻恢复 013 方案 B（"he" 第 1 位）
+    controller.clearUserLexiconMemory();
+    EXPECT_EQ(controller.userLexiconEntryCount(), 0);
+    ASSERT_GE(controller.currentCandidates().size(), 1);
+    EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(),
+              "he");
+    const auto polledAfterClear = controller.pollImePreview();
+    ASSERT_GE(polledAfterClear.candidates.size(), 1u);
+    EXPECT_EQ(polledAfterClear.candidates[0], "he");
+  }
+
+  std::filesystem::remove_all(tempDir, ec);
 }

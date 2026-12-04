@@ -19,6 +19,14 @@ class DictionaryPaths {
   /// `EnglishWordList::loadFromFile()` 加载，内容随包分发，见 `main.cpp`
   /// `deployBundledCommonEnglishWordsIfNeeded()`）。
   static std::filesystem::path conventionalCommonEnglishWordsFilePath();
+
+  /// 015-context-statistical-reranking：个人选词记忆 SQLite 数据库路径
+  /// （`QStandardPaths::AppDataLocation / "user_lexicon.sqlite3"`）。
+  static std::filesystem::path conventionalUserLexiconDbPath();
+
+  /// 015-context-statistical-reranking：可选静态二元搭配先验表路径
+  /// （`conventionalDictionaryDirectory() / "static-bigrams.tsv"`）。
+  static std::filesystem::path conventionalStaticBigramsFilePath();
 };
 
 }  // namespace babel::fastpath

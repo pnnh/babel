@@ -21,6 +21,7 @@
 #include "babel/src/fastpath/EnglishWordList.h"
 #include "babel/src/fastpath/FastCorrector.h"
 #include "babel/src/fastpath/RimeDictLoader.h"
+#include "babel/src/fastpath/StatisticalContextReranker.h"
 #include "babel/src/inject/ClipboardWriter.h"
 #include "babel/src/slowpath/DebounceScheduler.h"
 #include "babel/src/slowpath/LlmEngine.h"
@@ -140,11 +141,35 @@ ParsedLearningTipOutput parseLearningTipOutput(const QString &raw) {
   return parsed;
 }
 
+babel::fastpath::ContextWindow buildContextWindow(const babel::fastpath::PinyinLattice &lattice,
+                                                  int tokenIndex) {
+  babel::fastpath::ContextWindow ctx;
+  if (tokenIndex <= 0) {
+    return ctx;
+  }
+  const std::size_t limit = std::min(static_cast<std::size_t>(tokenIndex), lattice.cells.size());
+  ctx.precedingTokens.reserve(limit);
+  for (std::size_t i = 0; i < limit; ++i) {
+    const auto &cell = lattice.cells[i];
+    const QString &rawTok = cell.manualOverride.isEmpty() ? cell.originalToken : cell.manualOverride;
+    const std::string normalized = babel::fastpath::UserLexiconStore::normalizeToken(rawTok.toStdString());
+    if (!normalized.empty()) {
+      ctx.precedingTokens.push_back(normalized);
+    }
+  }
+  return ctx;
+}
+
 }  // namespace
 
 void SessionController::bootstrapPlatformDefaults() {
   m_fastCorrector = std::make_unique<babel::fastpath::FastCorrector>(loadProductionDictionaryEntries(),
                                                                        loadProductionCommonEnglishWords());
+  m_userLexiconStore = std::make_shared<babel::fastpath::UserLexiconStore>(
+      babel::fastpath::DictionaryPaths::conventionalUserLexiconDbPath(),
+      babel::fastpath::DictionaryPaths::conventionalStaticBigramsFilePath());
+  m_contextReranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(m_userLexiconStore);
+  emit userLexiconChanged();
 
   const auto defaultModelPath = babel::slowpath::ModelPaths::resolveModelFilePath();
   const auto defaultModelFileName = QString::fromStdString(defaultModelPath.filename().string());
@@ -180,6 +205,36 @@ void SessionController::setSharedFastCorrector(std::shared_ptr<babel::fastpath::
   m_fastCorrector = std::move(corrector);
   if (!m_imeComposingText.empty()) {
     syncImeComposingPipeline();
+  }
+}
+
+void SessionController::setUserLexiconStore(std::shared_ptr<babel::fastpath::UserLexiconStore> store) {
+  m_userLexiconStore = std::move(store);
+  emit userLexiconChanged();
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+  }
+}
+
+void SessionController::setContextReranker(std::shared_ptr<babel::fastpath::IContextReranker> reranker) {
+  m_contextReranker = std::move(reranker);
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+  }
+}
+
+int SessionController::userLexiconEntryCount() const {
+  return m_userLexiconStore ? m_userLexiconStore->totalUserEntryCount() : 0;
+}
+
+void SessionController::clearUserLexiconMemory() {
+  if (m_userLexiconStore) {
+    m_userLexiconStore->clearAll();
+  }
+  emit userLexiconChanged();
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+    emit imeCompositionChanged();
   }
 }
 
@@ -428,6 +483,7 @@ void SessionController::resetSessionData() {
   m_candidatesDismissedByEsc = false;
   m_lastCandidateText.clear();
   m_lastAnchorTokenIndex = -1;
+  m_lastCursorPosition = -1;
   clearImeBuffersOnly();
   emit rawInputSlotTextChanged();
   emit debugPreviewTextChanged();
@@ -530,11 +586,19 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
   const int effectiveCursor =
       (cursorPosition < 0) ? static_cast<int>(text.size())
                            : std::clamp(cursorPosition, 0, static_cast<int>(text.size()));
+  m_lastCursorPosition = effectiveCursor;
 
   babel::fastpath::PinyinLattice lattice =
       m_fastCorrector ? m_fastCorrector->buildLattice(text, effectiveCursor)
                       : babel::fastpath::PinyinLattice{};
   alignAndApplyManualOverrides(lattice);
+
+  if (m_contextReranker && lattice.currentTokenIndex >= 0 &&
+      lattice.currentTokenIndex < static_cast<int>(lattice.cells.size())) {
+    const auto ctx = buildContextWindow(lattice, lattice.currentTokenIndex);
+    m_contextReranker->rerank(
+        ctx, lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)].candidates);
+  }
 
   if (text != m_lastCandidateText || lattice.currentTokenIndex != m_lastAnchorTokenIndex) {
     m_candidatePageIndex = 0;
@@ -689,6 +753,11 @@ void SessionController::selectCandidate(int number) {
   const QString selected = cell->candidates[candIdx].surfaceForm;
   m_manualOverrides[static_cast<std::size_t>(tokenIdx)] = selected;
   m_normalizedCandidate.lattice.cells[static_cast<std::size_t>(tokenIdx)].manualOverride = selected;
+  if (m_userLexiconStore) {
+    const auto ctx = buildContextWindow(m_normalizedCandidate.lattice, tokenIdx);
+    m_userLexiconStore->recordSelection(ctx.immediatePrevToken(), selected.toStdString());
+    emit userLexiconChanged();
+  }
   // 选词后立即收起当前词候选栏，避免误触发后续数字或阻塞继续输入
   m_candidatesDismissedByEsc = true;
   // 非破坏性纠偏：保持原始输入文本不变，仅刷新调试预览、快流结果与慢流防抖任务
@@ -893,6 +962,7 @@ void SessionController::resetImeSession() {
     m_candidatesDismissedByEsc = false;
     m_lastCandidateText.clear();
     m_lastAnchorTokenIndex = -1;
+    m_lastCursorPosition = -1;
     emit rawInputSlotTextChanged();
     emit debugPreviewTextChanged();
     emit currentCandidatesChanged();
