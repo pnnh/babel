@@ -35,6 +35,7 @@ REPO_ROOT = DICTS_DIR.parent
 
 SRC_GR_8105_PATH = DICTS_DIR / "gwoyeu_8105.dict.yaml"
 SRC_GR_BASE_PATH = DICTS_DIR / "gwoyeu_base.dict.yaml"
+SRC_GR_EXT_PATH = DICTS_DIR / "gwoyeu_ext.dict.yaml"
 
 RADICAL_MAP_PATH = RADICALS_DIR / "data" / "char_kangxi_radical.tsv"
 SUFFIX_MAP_PATH = RADICALS_DIR / "data" / "kangxi_214_suffixes.tsv"
@@ -42,6 +43,7 @@ XIAOHE_SHAPES_PATH = DICTS_DIR / "xiaohe" / "data" / "xiaohe_shapes.tsv"
 
 OUT_8105_PATH = RADICALS_DIR / "gwoyeu_radicals_8105.dict.yaml"
 OUT_BASE_PATH = RADICALS_DIR / "gwoyeu_radicals_base.dict.yaml"
+OUT_EXT_PATH = RADICALS_DIR / "gwoyeu_radicals_ext.dict.yaml"
 
 VOWELS = frozenset("aeiouyw")
 ALLOWED_FIRST_CONSONANTS = frozenset("bcdfjkmpstvxz")
@@ -275,8 +277,12 @@ def build_single_char_table(
     return pair_to_code, pair_to_suffix, used_codes, stats
 
 
-def build_base_words_table(
+def build_words_table(
     version: str,
+    src_path: Path,
+    out_path: Path,
+    dict_name: str,
+    description_lines: list[str],
     pair_to_code: dict[tuple[str, str], str],
     pair_to_suffix: dict[tuple[str, str], str],
     used_codes: dict[str, str],
@@ -284,7 +290,7 @@ def build_base_words_table(
     rad_suffixes: dict[int, tuple[str, str, str]],
     xiaohe_last: dict[str, str],
 ) -> dict[str, int]:
-    """基于 `gwoyeu_base.dict.yaml` 构建词汇扩展码表，并统计词汇消重码改善情况。"""
+    """基于国罗词汇表构建零重码/部首后缀扩展词汇码表，并统计消重码改善情况。"""
     # 记录单个汉字曾分配过的后缀（用于儿化末音节或轻声回退时复用一致部首后缀）
     char_default_suffix: dict[str, str] = {}
     for (ch, _gr), suf in pair_to_suffix.items():
@@ -326,18 +332,15 @@ def build_base_words_table(
     before_fallback = len(pair_to_code)
     seen_rows: set[tuple[str, str]] = set()
 
-    with OUT_BASE_PATH.open("w", encoding="utf-8") as fh:
+    with out_path.open("w", encoding="utf-8") as fh:
         write_rime_header(
             fh,
-            name="gwoyeu_radicals_base",
+            name=dict_name,
             version=version,
-            description_lines=[
-                "《国语罗马字 + 康熙部首静音后缀》简体词汇码表（基于 gwoyeu_base.dict.yaml）",
-                "规则：由带部首/消歧后缀的扩展单字以空格拼接；儿化合音词末音节沿用实义前字的部首后缀。",
-            ],
+            description_lines=description_lines,
         )
 
-        for word, gr_col, weight in iter_rime_entries(SRC_GR_BASE_PATH):
+        for word, gr_col, weight in iter_rime_entries(src_path):
             gr_syls = gr_col.split()
             code_counts_before[gr_col] += 1
 
@@ -354,7 +357,7 @@ def build_base_words_table(
                     stem_rad_suf = rad_suffixes[rad_id][2]
                 ext_syls.append(gr_syls[-1] + stem_rad_suf)
             else:
-                raise ValueError(f"Unexpected syllable mismatch in {SRC_GR_BASE_PATH.name}: {word!r} -> {gr_col!r}")
+                raise ValueError(f"Unexpected syllable mismatch in {src_path.name}: {word!r} -> {gr_col!r}")
 
             ext_col = " ".join(ext_syls)
             if (word, ext_col) in seen_rows:
@@ -385,8 +388,37 @@ def main() -> None:
     pair_to_code, pair_to_suffix, used_codes, s8105 = build_single_char_table(
         args.version, char_radicals, rad_suffixes, xiaohe_last
     )
-    sbase = build_base_words_table(
-        args.version, pair_to_code, pair_to_suffix, used_codes, char_radicals, rad_suffixes, xiaohe_last
+    sbase = build_words_table(
+        args.version,
+        SRC_GR_BASE_PATH,
+        OUT_BASE_PATH,
+        "gwoyeu_radicals_base",
+        [
+            "《国语罗马字 + 康熙部首静音后缀》简体基础词汇码表（基于 gwoyeu_base.dict.yaml）",
+            "规则：由带部首/消歧后缀的扩展单字以空格拼接；儿化合音词末音节沿用实义前字的部首后缀。",
+        ],
+        pair_to_code,
+        pair_to_suffix,
+        used_codes,
+        char_radicals,
+        rad_suffixes,
+        xiaohe_last,
+    )
+    sext = build_words_table(
+        args.version,
+        SRC_GR_EXT_PATH,
+        OUT_EXT_PATH,
+        "gwoyeu_radicals_ext",
+        [
+            "《国语罗马字 + 康熙部首静音后缀》简体扩展词汇码表（基于 gwoyeu_ext.dict.yaml）",
+            "规则：由带部首/消歧后缀的扩展单字以空格拼接；儿化合音词末音节沿用实义前字的部首后缀。",
+        ],
+        pair_to_code,
+        pair_to_suffix,
+        used_codes,
+        char_radicals,
+        rad_suffixes,
+        xiaohe_last,
     )
     elapsed = time.perf_counter() - t0
 
@@ -395,12 +427,19 @@ def main() -> None:
         f"  - 单字码表 {OUT_8105_PATH.name}: {s8105['total_entries']} 条"
         f"（原生无后缀 {s8105['native_unique']} + 仅部首后缀 {s8105['radical_only']} + 部首+1位消歧 {s8105['radical_plus_disambig']}）"
     )
-    print(f"  - 词汇码表 {OUT_BASE_PATH.name}: {sbase['total_words']} 条（含儿化 {sbase['erhua_words']} 条，补充词汇读音 {sbase['fallback_char_pairs']} 项）")
+    print(f"  - 基础词汇 {OUT_BASE_PATH.name}: {sbase['total_words']} 条（含儿化 {sbase['erhua_words']} 条，补充词汇读音 {sbase['fallback_char_pairs']} 项）")
     print(
-        f"  - 词汇零重码变化：{sbase['before_zero_collision_words']}/{sbase['total_words']}"
+        f"    零重码：{sbase['before_zero_collision_words']}/{sbase['total_words']}"
         f" ({sbase['before_zero_collision_words']*100/sbase['total_words']:.2f}%) -> "
         f"{sbase['after_zero_collision_words']}/{sbase['total_words']}"
         f" ({sbase['after_zero_collision_words']*100/sbase['total_words']:.2f}%)"
+    )
+    print(f"  - 扩展词汇 {OUT_EXT_PATH.name}: {sext['total_words']} 条（含儿化 {sext['erhua_words']} 条，补充词汇读音 {sext['fallback_char_pairs']} 项）")
+    print(
+        f"    零重码：{sext['before_zero_collision_words']}/{sext['total_words']}"
+        f" ({sext['before_zero_collision_words']*100/sext['total_words']:.2f}%) -> "
+        f"{sext['after_zero_collision_words']}/{sext['total_words']}"
+        f" ({sext['after_zero_collision_words']*100/sext['total_words']:.2f}%)"
     )
 
 

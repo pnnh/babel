@@ -869,3 +869,93 @@ TEST(SessionControllerTest, NeuralRerankerZeroJitterPrefetchToggleFallbackAndImk
     EXPECT_EQ(imeAfterPersonal.candidates[0], "he 河");
   }
 }
+
+TEST(SessionControllerTest, MultiSchemeTogglesPersistLinkAutoResolveAndPreventAllDisabled) {
+  ensureCoreApplication();
+  const auto tempIni = std::filesystem::temp_directory_path() / "babel_session_scheme_settings_test.ini";
+  std::filesystem::remove(tempIni);
+
+  {
+    SessionController controller;
+    controller.setSchemeSettingsFilePath(QString::fromStdString(tempIni.string()));
+
+    // 1) 默认状态：全拼开启、小鹤/国罗关闭、自动转写未触发联动前关闭
+    EXPECT_TRUE(controller.pinyinSchemeEnabled());
+    EXPECT_FALSE(controller.xiaoheSchemeEnabled());
+    EXPECT_FALSE(controller.gwoyeuSchemeEnabled());
+    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
+
+    // 2) 防止三方案全关闭兜底
+    controller.setPinyinSchemeEnabled(false);
+    EXPECT_TRUE(controller.pinyinSchemeEnabled());
+
+    // 3) 首次开启国罗+部首：自动联动打开 autoResolveUnambiguous
+    controller.setGwoyeuSchemeEnabled(true);
+    EXPECT_TRUE(controller.gwoyeuSchemeEnabled());
+    EXPECT_TRUE(controller.autoResolveUnambiguousEnabled());
+
+    // 4) 国罗开启时可关闭全拼，之后不允许把最后一个国罗也关闭
+    controller.setPinyinSchemeEnabled(false);
+    EXPECT_FALSE(controller.pinyinSchemeEnabled());
+    controller.setGwoyeuSchemeEnabled(false);
+    EXPECT_TRUE(controller.gwoyeuSchemeEnabled());
+
+    // 5) 用户显式关闭 autoResolveUnambiguous 后再开关小鹤，不再覆盖用户决定
+    controller.setAutoResolveUnambiguousEnabled(false);
+    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
+    controller.setXiaoheSchemeEnabled(true);
+    EXPECT_TRUE(controller.xiaoheSchemeEnabled());
+    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
+  }
+
+  // 6) 模拟应用重启：加载同一配置文件还原全部持久化开关
+  {
+    SessionController restarted;
+    restarted.setSchemeSettingsFilePath(QString::fromStdString(tempIni.string()));
+    EXPECT_FALSE(restarted.pinyinSchemeEnabled());
+    EXPECT_TRUE(restarted.gwoyeuSchemeEnabled());
+    EXPECT_TRUE(restarted.xiaoheSchemeEnabled());
+    EXPECT_FALSE(restarted.autoResolveUnambiguousEnabled());
+  }
+
+  std::filesystem::remove(tempIni);
+}
+
+TEST(SessionControllerTest, WorkbenchAutoResolveUpdatesDebugPreviewAndBackspacesCleanly) {
+  ensureCoreApplication();
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      std::vector<babel::fastpath::DictionaryEntry>{
+          {1, "我", "wo", "w", 5000.0, "wo"},
+      },
+      babel::fastpath::EnglishWordList::fromWords({"code"}),
+      babel::fastpath::FastCorrectorOptions{},
+      babel::fastpath::XiaoheEncoder::ShapeMap{},
+      std::vector<babel::fastpath::DictionaryEntry>{
+          {1, "这", "jey", "j", 900.0, ""},
+      }));
+
+  // 开启国罗+部首（首次联动打开无歧义编码自动转写）
+  controller.setGwoyeuSchemeEnabled(true);
+  EXPECT_TRUE(controller.autoResolveUnambiguousEnabled());
+
+  // 输入未结束前保持原文
+  controller.submitKeystrokes(QStringLiteral("jey"), 3);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "jey");
+
+  // 敲下空格结束 jey 后自动直出“这”
+  controller.submitKeystrokes(QStringLiteral("jey "), 4);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "这 ");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "这");
+
+  // 退格删掉空格退回 jey：无缝恢复原字母便于改错
+  controller.submitKeystrokes(QStringLiteral("jey"), 3);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "jey");
+
+  // 高频英文 code 敲空格后保持英文原词，而后续非英文国罗 jey 正常直出
+  controller.submitKeystrokes(QStringLiteral("code jey "), 9);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "code 这 ");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "code这");
+}

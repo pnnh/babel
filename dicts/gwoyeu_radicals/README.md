@@ -6,10 +6,11 @@
 
 | 文件 | 条目数 | 说明 |
 | :--- | :--- | :--- |
-| `gwoyeu_radicals_8105.dict.yaml` | 9,706 | 简体常用单字零重码扩展码表（源自 `dicts/gwoyeu_8105.dict.yaml`，100% 零重码） |
-| `gwoyeu_radicals_base.dict.yaml` | 542,154 | 简体常用词汇扩展码表（源自 `dicts/gwoyeu_base.dict.yaml`，100% 零重码，由扩展单字空格拼接） |
+| `gwoyeu_radicals_8105.dict.yaml` | 9,474 | 简体常用单字零重码扩展码表（源自白霜 `1.0.6` `dicts/gwoyeu_8105.dict.yaml`，100% 零重码） |
+| `gwoyeu_radicals_base.dict.yaml` | 365,752 | 简体基础词汇扩展码表（源自白霜 `1.0.6` `dicts/gwoyeu_base.dict.yaml`，100% 零重码） |
+| `gwoyeu_radicals_ext.dict.yaml` | 235,580 | 简体扩展词汇扩展码表（源自白霜 `1.0.6` `dicts/gwoyeu_ext.dict.yaml`，100% 零重码） |
 | `data/kangxi_214_suffixes.tsv` | 214 部首 | 完整 214 康熙部首 1–3 字母英语/拼音助记纯辅音后缀映射表 |
-| `data/char_kangxi_radical.tsv` | 8,529 字 | Unicode Unihan `kRSUnicode` 离线汉字-康熙部首映射表（含 `〇 -> #31 囗`） |
+| `data/char_kangxi_radical.tsv` | 8,548 字 | Unicode Unihan `kRSUnicode` 离线汉字-康熙部首映射表（含 `〇 -> #31 囗` 及白霜全量汉字） |
 | `scripts/build_gwoyeu_radicals.py` | — | 零第三方依赖的单字/词汇扩展构建脚本 |
 | `scripts/test_gwoyeu_radicals.py` | — | 后缀声韵约束、单字 100% 零重码、词汇全覆盖与 `RimeDictLoader` 格式单元测试 |
 

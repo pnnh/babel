@@ -187,3 +187,132 @@ TEST(FastCorrectorTest, NonAlphabeticAndDelimiterRulesHold) {
   EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar('_')));
   EXPECT_FALSE(FastCorrector::isWordBoundaryDelimiter(QChar(0xFF3F)));
 }
+
+TEST(FastCorrectorTest, MultiSchemePriorityAndSameSurfaceDeduplication) {
+  using babel::fastpath::CandidateEntry;
+  using babel::fastpath::DictionaryEntry;
+  using babel::fastpath::EnglishWordList;
+  using babel::fastpath::FastCorrector;
+  using babel::fastpath::FastCorrectorOptions;
+  using babel::fastpath::XiaoheEncoder;
+
+  const std::vector<DictionaryEntry> pinyinEntries = {
+      {1, "找", "zhao", "z", 5000.0, "zhao"},
+      {2, "我", "wo", "w", 6000.0, "wo"},
+      {3, "藏獒", "zangao", "za", 400.0, "zang ao"},  // 仅用于小鹤派生 -> zhao
+      {4, "错的", "cuode", "cd", 800.0, "cuo de"},   // 仅用于小鹤派生 -> code
+      {5, "同字", "tongzi", "tz", 200.0, "tong zi"},
+      {6, "同字", "jey", "j", 100.0, "jey"},  // 刻意与国罗撞同表面词形验证去重
+  };
+  const auto enList = EnglishWordList::fromWords({"code", "for"});
+  const auto xiaoheShapes = XiaoheEncoder::parseShapesContent("中\tll\n");
+  const std::vector<DictionaryEntry> gwoyeuEntries = {
+      {1, "同字", "jey", "j", 50.0, ""},
+      {2, "佛", "for", "f", 50.0, ""},
+      {3, "这", "jeyu", "j", 900.0, ""},
+  };
+
+  // 1) 默认仅开全拼时：小鹤/国罗均不命中
+  FastCorrector defaultCorrector(pinyinEntries, enList, FastCorrectorOptions{}, xiaoheShapes, gwoyeuEntries);
+  const auto defaultJeyu = defaultCorrector.buildLattice(QStringLiteral("jeyu"));
+  ASSERT_EQ(defaultJeyu.cells.size(), 1u);
+  EXPECT_TRUE(defaultJeyu.cells[0].isZeroHitAlphabetic);
+
+  // 2) 全开时检验固定精确优先级：精确英文 > 精确国罗+部首 > 精确全拼 > 精确小鹤
+  FastCorrectorOptions allOn;
+  allOn.enablePinyin = true;
+  allOn.enableXiaohe = true;
+  allOn.enableGwoyeuRadicals = true;
+  defaultCorrector.updateOptions(allOn);
+
+  // 2a) code：ExactEnglish 优先于 ExactXiaoheWord("错的")
+  const auto latCode = defaultCorrector.buildLattice(QStringLiteral("code"));
+  ASSERT_GE(latCode.cells[0].candidates.size(), 2u);
+  EXPECT_EQ(latCode.cells[0].candidates[0].source, CandidateEntry::Source::ExactEnglish);
+  EXPECT_EQ(latCode.cells[0].candidates[0].surfaceForm.toStdString(), "code");
+  EXPECT_EQ(latCode.cells[0].candidates[1].source, CandidateEntry::Source::ExactXiaoheWord);
+  EXPECT_EQ(latCode.cells[0].candidates[1].surfaceForm.toStdString(), "错的");
+
+  // 2b) for：ExactEnglish 优先于 ExactGwoyeuChar("佛")
+  const auto latFor = defaultCorrector.buildLattice(QStringLiteral("for"));
+  ASSERT_GE(latFor.cells[0].candidates.size(), 2u);
+  EXPECT_EQ(latFor.cells[0].candidates[0].source, CandidateEntry::Source::ExactEnglish);
+  EXPECT_EQ(latFor.cells[0].candidates[1].source, CandidateEntry::Source::ExactGwoyeuChar);
+  EXPECT_EQ(latFor.cells[0].candidates[1].surfaceForm.toStdString(), "佛");
+
+  // 2c) zhao：ExactPinyinChar("找") 固定优先于 ExactXiaoheWord("藏獒")
+  const auto latZhao = defaultCorrector.buildLattice(QStringLiteral("zhao"));
+  ASSERT_GE(latZhao.cells[0].candidates.size(), 2u);
+  EXPECT_EQ(latZhao.cells[0].candidates[0].source, CandidateEntry::Source::ExactPinyinChar);
+  EXPECT_EQ(latZhao.cells[0].candidates[0].surfaceForm.toStdString(), "找");
+  EXPECT_EQ(latZhao.cells[0].candidates[1].source, CandidateEntry::Source::ExactXiaoheWord);
+  EXPECT_EQ(latZhao.cells[0].candidates[1].surfaceForm.toStdString(), "藏獒");
+
+  // 2d) 同表面词形 "同字" 在 jey 下仅保留高优先级的 ExactGwoyeu，不重复展示
+  const auto latDedup = defaultCorrector.buildLattice(QStringLiteral("jey"));
+  int sameSurfaceCount = 0;
+  for (const auto &c : latDedup.cells[0].candidates) {
+    if (c.surfaceForm.toStdString() == "同字") {
+      ++sameSurfaceCount;
+    }
+  }
+  EXPECT_EQ(sameSurfaceCount, 1);
+  EXPECT_EQ(latDedup.cells[0].candidates[0].source, CandidateEntry::Source::ExactGwoyeuWord);
+}
+
+TEST(FastCorrectorTest, DelimiterTriggeredAutoResolveRespectsEnglishAndAmbiguityGuards) {
+  using babel::fastpath::DictionaryEntry;
+  using babel::fastpath::EnglishWordList;
+  using babel::fastpath::FastCorrector;
+  using babel::fastpath::FastCorrectorOptions;
+  using babel::fastpath::XiaoheEncoder;
+
+  const std::vector<DictionaryEntry> pinyinEntries = {
+      {1, "中", "zhong", "z", 5000.0, "zhong"},
+      {2, "我", "wo", "w", 6000.0, "wo"},
+      {3, "找", "zhao", "z", 4000.0, "zhao"},
+      {4, "藏獒", "zangao", "za", 400.0, "zang ao"},
+      {5, "错的", "cuode", "cd", 800.0, "cuo de"},
+  };
+  const auto enList = EnglishWordList::fromWords({"code", "for"});
+  const auto xiaoheShapes = XiaoheEncoder::parseShapesContent("中\tll\n");
+  const std::vector<DictionaryEntry> gwoyeuEntries = {
+      {1, "这", "jey", "j", 900.0, ""},
+      {2, "佛", "for", "f", 500.0, ""},
+  };
+
+  FastCorrectorOptions opts;
+  opts.enablePinyin = true;
+  opts.enableXiaohe = true;
+  opts.enableGwoyeuRadicals = true;
+  opts.autoResolveUnambiguous = true;
+  FastCorrector corrector(pinyinEntries, enList, opts, xiaoheShapes, gwoyeuEntries);
+
+  // 1) 未输入结束分隔符：编辑中保持原字母
+  const auto editing = corrector.buildLattice(QStringLiteral("jey"), 3);
+  ASSERT_EQ(editing.cells.size(), 1u);
+  EXPECT_TRUE(editing.cells[0].autoResolvedSurface.isEmpty());
+  EXPECT_EQ(editing.toDisplayText().toStdString(), "jey");
+
+  // 2) 敲下空格结束词元后：自动直出唯一汉字 "这"
+  const auto closed = corrector.buildLattice(QStringLiteral("jey "), 4);
+  ASSERT_EQ(closed.cells.size(), 1u);
+  EXPECT_EQ(closed.cells[0].autoResolvedSurface.toStdString(), "这");
+  EXPECT_EQ(closed.toDisplayText().toStdString(), "这");
+
+  // 3) 多辅助词串联 + 标点结束分隔符："jey, vsll " -> "这,中"
+  EXPECT_EQ(corrector.correct(QStringLiteral("jey,vsll ")).toStdString(), "这,中");
+
+  // 4) 命中高频英文词表的 code / for：即使唯一命中辅助方案也不得自动直出
+  EXPECT_EQ(corrector.correct(QStringLiteral("code ")).toStdString(), "code");
+  EXPECT_EQ(corrector.correct(QStringLiteral("for ")).toStdString(), "for");
+
+  // 5) 跨方案异字冲突 (zhao) 与纯全拼单选 (wo)：均不得直出
+  EXPECT_EQ(corrector.correct(QStringLiteral("zhao ")).toStdString(), "zhao");
+  EXPECT_EQ(corrector.correct(QStringLiteral("wo ")).toStdString(), "wo");
+
+  // 6) 关闭无歧义自动转写开关后，jey 空格后亦保持原样
+  opts.autoResolveUnambiguous = false;
+  corrector.updateOptions(opts);
+  EXPECT_EQ(corrector.correct(QStringLiteral("jey ")).toStdString(), "jey");
+}

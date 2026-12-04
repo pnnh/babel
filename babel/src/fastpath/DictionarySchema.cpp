@@ -12,6 +12,7 @@ bool ensureDictionarySchema(sqlite3 *db) {
       "pinyin_full TEXT,"
       "pinyin_abbrev TEXT,"
       "frequency_weight REAL NOT NULL DEFAULT 1.0,"
+      "pinyin_syllables TEXT NOT NULL DEFAULT '',"
       "UNIQUE(surface_form, pinyin_full)"
       ");";
   char *errMsg = nullptr;
@@ -21,13 +22,38 @@ bool ensureDictionarySchema(sqlite3 *db) {
     sqlite3_free(errMsg);
     return false;
   }
+
+  // 兼容已有测试库的增量迁移检查：若缺少 pinyin_syllables 列则自动补列
+  sqlite3_stmt *pragmaStmt = nullptr;
+  bool hasSyllablesCol = false;
+  if (sqlite3_prepare_v2(db, "PRAGMA table_info(dictionary_entry);", -1, &pragmaStmt, nullptr) == SQLITE_OK) {
+    while (sqlite3_step(pragmaStmt) == SQLITE_ROW) {
+      if (const auto *colName = sqlite3_column_text(pragmaStmt, 1)) {
+        if (std::string(reinterpret_cast<const char *>(colName)) == "pinyin_syllables") {
+          hasSyllablesCol = true;
+          break;
+        }
+      }
+    }
+    sqlite3_finalize(pragmaStmt);
+  }
+  if (!hasSyllablesCol) {
+    char *alterErr = nullptr;
+    if (sqlite3_exec(db, "ALTER TABLE dictionary_entry ADD COLUMN pinyin_syllables TEXT NOT NULL DEFAULT '';",
+                     nullptr, nullptr, &alterErr) != SQLITE_OK) {
+      spdlog::error("ensureDictionarySchema 补列 pinyin_syllables 失败: {}", alterErr ? alterErr : "unknown");
+      sqlite3_free(alterErr);
+      return false;
+    }
+  }
   return true;
 }
 
 bool insertDictionaryEntries(sqlite3 *db, const std::vector<DictionaryEntry> &entries) {
   static constexpr char kInsertSql[] =
-      "INSERT OR IGNORE INTO dictionary_entry (surface_form, pinyin_full, pinyin_abbrev, frequency_weight) "
-      "VALUES (?, ?, ?, ?);";
+      "INSERT OR IGNORE INTO dictionary_entry "
+      "(surface_form, pinyin_full, pinyin_abbrev, frequency_weight, pinyin_syllables) "
+      "VALUES (?, ?, ?, ?, ?);";
   sqlite3_stmt *stmt = nullptr;
   if (sqlite3_prepare_v2(db, kInsertSql, -1, &stmt, nullptr) != SQLITE_OK) {
     spdlog::error("insertDictionaryEntries prepare 失败: {}", sqlite3_errmsg(db));
@@ -47,6 +73,7 @@ bool insertDictionaryEntries(sqlite3 *db, const std::vector<DictionaryEntry> &en
     sqlite3_bind_text(stmt, 2, entry.pinyinFull.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, entry.pinyinAbbrev.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_double(stmt, 4, entry.frequencyWeight);
+    sqlite3_bind_text(stmt, 5, entry.pinyinSyllables.c_str(), -1, SQLITE_TRANSIENT);
     if (sqlite3_step(stmt) != SQLITE_DONE) {
       spdlog::error("insertDictionaryEntries step 失败: {}", sqlite3_errmsg(db));
       ok = false;
@@ -62,7 +89,8 @@ bool insertDictionaryEntries(sqlite3 *db, const std::vector<DictionaryEntry> &en
 std::vector<DictionaryEntry> loadAllDictionaryEntries(sqlite3 *db) {
   std::vector<DictionaryEntry> result;
   static constexpr char kSelectSql[] =
-      "SELECT entry_id, surface_form, pinyin_full, pinyin_abbrev, frequency_weight FROM dictionary_entry;";
+      "SELECT entry_id, surface_form, pinyin_full, pinyin_abbrev, frequency_weight, pinyin_syllables "
+      "FROM dictionary_entry;";
   sqlite3_stmt *stmt = nullptr;
   if (sqlite3_prepare_v2(db, kSelectSql, -1, &stmt, nullptr) != SQLITE_OK) {
     spdlog::error("loadAllDictionaryEntries prepare 失败: {}", sqlite3_errmsg(db));
@@ -81,6 +109,9 @@ std::vector<DictionaryEntry> loadAllDictionaryEntries(sqlite3 *db) {
       entry.pinyinAbbrev = reinterpret_cast<const char *>(text);
     }
     entry.frequencyWeight = sqlite3_column_double(stmt, 4);
+    if (const auto *text = sqlite3_column_text(stmt, 5)) {
+      entry.pinyinSyllables = reinterpret_cast<const char *>(text);
+    }
     result.push_back(std::move(entry));
   }
   sqlite3_finalize(stmt);

@@ -14,6 +14,7 @@ struct DictionaryEntry {
   std::string pinyinFull;     ///< 全拼，供拼音匹配；可为空
   std::string pinyinAbbrev;   ///< 简拼（首字母串），供简拼匹配；可为空
   double frequencyWeight = 1.0;  ///< 词频权重，参与编辑距离候选排序
+  std::string pinyinSyllables;   ///< 018：空格分隔原始音节串（用于小鹤四码运行时派生），置于末尾保兼容
 };
 
 /// 在给定 sqlite3 连接上建立 `dictionary_entry` 表（若不存在）。

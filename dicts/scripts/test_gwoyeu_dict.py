@@ -214,10 +214,12 @@ class TestGeneratedDictionaries(unittest.TestCase):
 
     def test_generated_files_integrity(self) -> None:
         e8105 = self._assert_valid_rime_dict(gw.OUT_8105_PATH, "gwoyeu_8105", min_entries=8000)
-        ebase = self._assert_valid_rime_dict(gw.OUT_BASE_PATH, "gwoyeu_base", min_entries=400000)
-        ejoin = self._assert_valid_rime_dict(gw.OUT_JOINED_PATH, "gwoyeu_base_joined", min_entries=400000)
+        ebase = self._assert_valid_rime_dict(gw.OUT_BASE_PATH, "gwoyeu_base", min_entries=350000)
+        ejoin = self._assert_valid_rime_dict(gw.OUT_JOINED_PATH, "gwoyeu_base_joined", min_entries=350000)
+        eext = self._assert_valid_rime_dict(gw.OUT_EXT_PATH, "gwoyeu_ext", min_entries=200000)
 
         self.assertEqual(len(ebase), len(ejoin))
+        self.assertGreater(len(eext), 200000)
 
         map_8105 = {(w, g) for w, g, _ in e8105}
         self.assertIn(("先", "shian"), map_8105)

@@ -228,6 +228,7 @@ TEST(RimeDictLoaderTest, ZeroWeightEntriesParseSafelyWithoutDropping) {
   ASSERT_EQ(entries.size(), 2u);
   EXPECT_EQ(entries[0].surfaceForm, "冷僻词");
   EXPECT_EQ(entries[0].pinyinFull, "lengpici");
+  EXPECT_EQ(entries[0].pinyinSyllables, "leng pi ci");
   EXPECT_DOUBLE_EQ(entries[0].frequencyWeight, 0.0);
   EXPECT_EQ(entries[1].surfaceForm, "高频词");
   EXPECT_DOUBLE_EQ(entries[1].frequencyWeight, 120.0);
@@ -240,23 +241,30 @@ TEST(RimeDictLoaderTest, BundledVersionSyncDetectsMissingMismatchAndMatches) {
   // 1. 哨兵与随包文件均缺失 -> 需要同步
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
-  // 2. 写入全部 5 个随包文件，但缺少版本哨兵 -> 仍需同步（覆盖老环境首次识别）
+  // 2. 写入根目录 5 文件及 schemes 3 文件，但缺少版本哨兵 -> 仍需同步（覆盖老环境首次识别）
   writeFile(dir / "8105.dict.yaml", "---\nname: 8105\n...\n");
   writeFile(dir / "base.dict.yaml", "---\nname: base\n...\n");
   writeFile(dir / "ext.dict.yaml", "---\nname: ext\n...\n");
   writeFile(dir / "LICENSE-rime-frost.txt", "GPLv3");
   writeFile(dir / "NOTICE-rime-frost.txt", "Notice");
+  std::filesystem::create_directories(dir / "schemes");
+  writeFile(dir / "schemes" / "xiaohe_shapes.tsv", "中\tll\n");
+  writeFile(dir / "schemes" / "gwoyeu_radicals_8105.dict.yaml", "---\nname: gr8105\n...\n中\tjongk\t1\n");
+  writeFile(dir / "schemes" / "gwoyeu_radicals_top30k.dict.yaml", "---\nname: gr30k\n...\n中国\tjongk gwo\t1\n");
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
   // 3. 写入不匹配版本 -> 仍需同步
-  ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dir / ".bundled-dict-version", "rime-ice-old"));
+  ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dir / ".bundled-dict-version", "rime-frost-1.0.6"));
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
   // 4. 写入一致版本 -> 无需同步
   ASSERT_TRUE(RimeDictLoader::writeBundledDictionaryVersion(dir / ".bundled-dict-version", expectedVersion));
   EXPECT_FALSE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
-  // 5. 若任一随包核心文件被误删 -> 仍需触发自愈同步
+  // 5. 若任一随包核心文件或 schemes 资产被误删 -> 仍需触发自愈同步
+  std::filesystem::remove(dir / "schemes" / "xiaohe_shapes.tsv");
+  EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
+  writeFile(dir / "schemes" / "xiaohe_shapes.tsv", "中\tll\n");
   std::filesystem::remove(dir / "ext.dict.yaml");
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
@@ -298,6 +306,10 @@ TEST(RimeDictLoaderTest, UpgradeResetRebuildsIndexAndPreservesUserLexiconAndCust
   writeFile(dictDir / "ext.dict.yaml", "---\nname: ext\n...\n耳熟能详\ter shu neng xiang\t500\n");
   writeFile(dictDir / "LICENSE-rime-frost.txt", "GPLv3");
   writeFile(dictDir / "NOTICE-rime-frost.txt", "Frost Notice");
+  std::filesystem::create_directories(dictDir / "schemes");
+  writeFile(dictDir / "schemes" / "xiaohe_shapes.tsv", "中\tll\n");
+  writeFile(dictDir / "schemes" / "gwoyeu_radicals_8105.dict.yaml", "---\nname: gr8105\n...\n中\tjongk\t1\n");
+  writeFile(dictDir / "schemes" / "gwoyeu_radicals_top30k.dict.yaml", "---\nname: gr30k\n...\n中国\tjongk gwo\t1\n");
   std::filesystem::remove(dictDir / "LICENSE-rime-ice.txt");
   std::filesystem::remove(dictDir / "NOTICE-rime-ice.txt");
 
@@ -326,6 +338,14 @@ TEST(RimeDictLoaderTest, UpgradeResetRebuildsIndexAndPreservesUserLexiconAndCust
   EXPECT_TRUE(containsSurface("作出"));
   EXPECT_TRUE(containsSurface("耳熟能详"));
   EXPECT_TRUE(containsSurface("自定义专词"));
+
+  // 验证 `pinyinSyllables` 已随 SQLite 重建正确持久化并可回读
+  const auto itErshu = std::find_if(rebuilt.begin(), rebuilt.end(),
+                                    [](const DictionaryEntry &e) { return e.surfaceForm == "耳熟能详"; });
+  ASSERT_NE(itErshu, rebuilt.end());
+  EXPECT_EQ(itErshu->pinyinSyllables, "er shu neng xiang");
+  // 验证 schemes/ 子目录的国罗 .dict.yaml 未被根目录非递归扫描误写进主库
+  EXPECT_FALSE(containsSurface("中国"));
 
   // 验证受保护文件未被清理或覆写
   EXPECT_TRUE(std::filesystem::exists(userLexiconPath));

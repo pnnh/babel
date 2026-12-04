@@ -37,10 +37,12 @@ from pypinyin import Style, pinyin as pypinyin_phrase
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_8105_PATH = REPO_ROOT / "babel" / "content" / "dictionaries" / "8105.dict.yaml"
 SRC_BASE_PATH = REPO_ROOT / "babel" / "content" / "dictionaries" / "base.dict.yaml"
+SRC_EXT_PATH = REPO_ROOT / "babel" / "content" / "dictionaries" / "ext.dict.yaml"
 
 OUT_DIR = REPO_ROOT / "dicts"
 OUT_8105_PATH = OUT_DIR / "gwoyeu_8105.dict.yaml"
 OUT_BASE_PATH = OUT_DIR / "gwoyeu_base.dict.yaml"
+OUT_EXT_PATH = OUT_DIR / "gwoyeu_ext.dict.yaml"
 OUT_JOINED_PATH = OUT_DIR / "gwoyeu_base_joined.dict.yaml"
 
 # 合法汉语拼音声母（按长度降序，用于切分音节）
@@ -657,32 +659,33 @@ def build_8105(version: str, heteronyms_cache: dict[str, list[str]]) -> tuple[in
     return len(rows), actual_gr_syllables
 
 
-def build_base_and_joined(version: str, gr_syllables_seed: set[str], heteronyms_cache: dict[str, list[str]]) -> dict[str, int]:
-    """构建词汇空格分词表与连写自动隔音消歧表，返回统计信息。"""
+def _convert_phrase_table(
+    src_path: Path,
+    out_spaced_path: Path,
+    dict_name: str,
+    description_lines: list[str],
+    version: str,
+    actual_gr_syllables: set[str],
+    heteronyms_cache: dict[str, list[str]],
+) -> tuple[list[tuple[str, list[str], int]], dict[str, int]]:
+    """通用词汇表转换器：执行本调/轻声/儿化规则并写出空格分隔版 Rime 码表。"""
     stats = {
         "total_words": 0,
         "erhua_merged": 0,
         "non_erhua_kept": 0,
-        "apostrophe_words": 0,
     }
-
-    actual_gr_syllables: set[str] = set(gr_syllables_seed)
     spaced_entries: list[tuple[str, list[str], int]] = []
     seen_spaced: set[tuple[str, str]] = set()
 
-    # 第一阶段：解析词条、本调与儿化处理，写出空格分隔表并收集真实出现的所有 GR 音节
-    with OUT_BASE_PATH.open("w", encoding="utf-8") as fh_spaced:
+    with out_spaced_path.open("w", encoding="utf-8") as fh_spaced:
         write_rime_header(
             fh_spaced,
-            name="gwoyeu_base",
+            name=dict_name,
             version=version,
-            description_lines=[
-                "《国语罗马字》简体常用词汇码表（音节空格分隔版，基于 base.dict.yaml）",
-                "规则：本调拼写；轻声去 `.` 用基本式；真儿化 `-l` 合音（非儿化词尾保留 erl）。",
-            ],
+            description_lines=description_lines,
         )
 
-        for word, py_col, weight in iter_rime_entries(SRC_BASE_PATH):
+        for word, py_col, weight in iter_rime_entries(src_path):
             if not _HAN_RE.match(word):
                 continue
             rime_bases = [normalize_pinyin_base(b) for b in py_col.split()]
@@ -712,7 +715,27 @@ def build_base_and_joined(version: str, gr_syllables_seed: set[str], heteronyms_
             spaced_entries.append((word, gr_syllables, weight))
             stats["total_words"] += 1
 
-    # 第二阶段：基于真实出现的 GR 音节集执行跨界可达 DP 隔音消歧并写出连写版
+    return spaced_entries, stats
+
+
+def build_base_and_joined(version: str, gr_syllables_seed: set[str], heteronyms_cache: dict[str, list[str]]) -> dict[str, int]:
+    """构建基础词汇空格分词表与连写自动隔音消歧表，返回统计信息。"""
+    actual_gr_syllables: set[str] = set(gr_syllables_seed)
+    spaced_entries, stats = _convert_phrase_table(
+        SRC_BASE_PATH,
+        OUT_BASE_PATH,
+        "gwoyeu_base",
+        [
+            "《国语罗马字》简体常用词汇码表（音节空格分隔版，基于白霜 1.0.6 base.dict.yaml）",
+            "规则：本调拼写；轻声去 `.` 用基本式；真儿化 `-l` 合音（非儿化词尾保留 erl）。",
+        ],
+        version,
+        actual_gr_syllables,
+        heteronyms_cache,
+    )
+    stats["apostrophe_words"] = 0
+
+    # 基于真实出现的 GR 音节集执行跨界可达 DP 隔音消歧并写出连写版
     max_gr_len = max(len(s) for s in actual_gr_syllables)
     seen_joined: set[tuple[str, str]] = set()
 
@@ -722,7 +745,7 @@ def build_base_and_joined(version: str, gr_syllables_seed: set[str], heteronyms_
             name="gwoyeu_base_joined",
             version=version,
             description_lines=[
-                "《国语罗马字》简体常用词汇码表（自动隔音消歧连写版，基于 base.dict.yaml）",
+                "《国语罗马字》简体常用词汇码表（自动隔音消歧连写版，基于白霜 1.0.6 base.dict.yaml）",
                 "规则：仅当连续拼写存在切分歧义时，在最小必要边界自动插入隔音符号 `'`（如 西安 -> shi'an）。",
             ],
         )
@@ -741,6 +764,24 @@ def build_base_and_joined(version: str, gr_syllables_seed: set[str], heteronyms_
     return stats
 
 
+def build_ext(version: str, gr_syllables_seed: set[str], heteronyms_cache: dict[str, list[str]]) -> dict[str, int]:
+    """构建扩展词汇空格分词表 gwoyeu_ext.dict.yaml，返回统计信息。"""
+    actual_gr_syllables: set[str] = set(gr_syllables_seed)
+    _, stats = _convert_phrase_table(
+        SRC_EXT_PATH,
+        OUT_EXT_PATH,
+        "gwoyeu_ext",
+        [
+            "《国语罗马字》简体扩展词汇码表（音节空格分隔版，基于白霜 1.0.6 ext.dict.yaml）",
+            "规则：本调拼写；轻声去 `.` 用基本式；真儿化 `-l` 合音（非儿化词尾保留 erl）。",
+        ],
+        version,
+        actual_gr_syllables,
+        heteronyms_cache,
+    )
+    return stats
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="构建《国语罗马字》简体 Rime 码表")
     parser.add_argument("--version", default=date.today().isoformat(), help="词库版本号")
@@ -752,13 +793,15 @@ def main() -> None:
 
     count_8105, gr_seed = build_8105(args.version, heteronyms_cache)
     stats = build_base_and_joined(args.version, gr_seed, heteronyms_cache)
+    ext_stats = build_ext(args.version, gr_seed, heteronyms_cache)
     elapsed = time.perf_counter() - t0
 
     print(f"构建完成（耗时 {elapsed:.2f}s）：")
     print(f"  - 单字码表 {OUT_8105_PATH.name}: {count_8105} 条")
     print(f"  - 词汇码表 {OUT_BASE_PATH.name}: {stats['total_words']} 条")
     print(f"  - 连写码表 {OUT_JOINED_PATH.name}: {stats['total_words']} 条（自动插入隔音符 `'` {stats['apostrophe_words']} 条）")
-    print(f"  - 儿化处理：`-l` 合音 {stats['erhua_merged']} 条，非儿化保留 `erl` {stats['non_erhua_kept']} 条")
+    print(f"  - 扩展码表 {OUT_EXT_PATH.name}: {ext_stats['total_words']} 条")
+    print(f"  - 儿化处理：`-l` 合音 {stats['erhua_merged'] + ext_stats['erhua_merged']} 条，非儿化保留 `erl` {stats['non_erhua_kept'] + ext_stats['non_erhua_kept']} 条")
     print(f"  - 合法 GR 单音节总数：{stats['valid_gr_syllables']} 个")
 
 

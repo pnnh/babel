@@ -50,23 +50,18 @@ file(GLOB_RECURSE ASSETS_SOURCES
         content/*.jpeg
         content/*.webp)
 
-# 017-rime-frost-dictionary-upgrade（T008）：随包分发的 gaboolic/rime-frost（1.0.6，
-# 衍生自 iDvel/rime-ice）拼音词库原始数据文件（GPLv3，见
-# content/dictionaries/NOTICE-rime-frost.txt）连同许可证全文/来源声明一并内嵌为 Qt 资源，
-# 供 babel/main.cpp 首次启动或版本升级时部署到约定词库目录（FR-002/FR-003）。
-# 零新增第三方依赖。
-#
-# bugfix: english-word-pinyin-misdetection —— 新增随包分发高频英文常用词表
-# content/dictionaries/common-english-words.txt（来源：工作区既有
-# temp/COCA60000.txt，用户已知情接受许可不确定性风险，见
-# babel/src/fastpath/EnglishWordList.h 头部注释），供 FastCorrector 在拼音匹配
-# 管线之前拦截合法英文常用词。
-file(GLOB_RECURSE DICTIONARY_SOURCES
+# 018-multi-scheme-compact-dict：随包分发的精简白霜（1.0.6 Top 10万）拼音词库与
+# `schemes/` 辅助方案（小鹤 8105 鹤形、国罗+部首 8105 与 Top 3万）以及许可声明一并
+# 内嵌为 Qt 资源，使用非递归 GLOB 防止根目录与 `schemes/` 子目录重复打包。
+file(GLOB DICTIONARY_SOURCES
         RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
         content/dictionaries/*.dict.yaml
         content/dictionaries/LICENSE-rime-frost.txt
         content/dictionaries/NOTICE-rime-frost.txt
-        content/dictionaries/common-english-words.txt)
+        content/dictionaries/common-english-words.txt
+        content/dictionaries/schemes/xiaohe_shapes.tsv
+        content/dictionaries/schemes/gwoyeu_radicals_8105.dict.yaml
+        content/dictionaries/schemes/gwoyeu_radicals_top30k.dict.yaml)
 list(APPEND ASSETS_SOURCES ${DICTIONARY_SOURCES})
 
 file(GLOB_RECURSE QUICK_SOURCES

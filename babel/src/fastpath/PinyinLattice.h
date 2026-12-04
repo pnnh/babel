@@ -8,15 +8,23 @@ namespace babel::fastpath {
 
 /// 单个候选条目（data-model.md §4），是 `PinyinLatticeCell` 的组成单元。
 struct CandidateEntry {
-  /// 方案 B 六层统一来源分类 + 非字母原样透传
+  /// 统一输入方案候选来源分类（018-multi-scheme-compact-dict 扩充多方案固定优先级 + 非字母透传）
   enum class Source {
-    ExactEnglish,      ///< 1. 精确匹配英文单词
-    ExactPinyinChar,   ///< 2. 精确匹配拼音单字
-    ExactPinyinWord,   ///< 3. 精确匹配拼音词组
-    PrefixEnglish,     ///< 4. 渐进英文前缀
-    PrefixPinyinChar,  ///< 5. 渐进拼音单字前缀
-    PrefixPinyinWord,  ///< 6. 渐进拼音词组前缀
-    Passthrough,       ///< 非字母词元（数字、标点、既有中文等）原样透传
+    ExactEnglish,       ///< 1. 精确匹配英文单词
+    ExactGwoyeuChar,    ///< 2a. 精确匹配国罗+部首单字
+    ExactGwoyeuWord,    ///< 2b. 精确匹配国罗+部首词组
+    ExactPinyinChar,    ///< 3a. 精确匹配全拼单字
+    ExactPinyinWord,    ///< 3b. 精确匹配全拼词组
+    ExactXiaoheChar,    ///< 4a. 精确匹配小鹤音形单字
+    ExactXiaoheWord,    ///< 4b. 精确匹配小鹤音形词组
+    PrefixEnglish,      ///< 5. 渐进英文前缀
+    PrefixGwoyeuChar,   ///< 6a. 渐进国罗+部首单字前缀
+    PrefixGwoyeuWord,   ///< 6b. 渐进国罗+部首词组前缀
+    PrefixPinyinChar,   ///< 7a. 渐进全拼单字前缀
+    PrefixPinyinWord,   ///< 7b. 渐进全拼词组前缀
+    PrefixXiaoheChar,   ///< 8a. 渐进小鹤音形单字前缀
+    PrefixXiaoheWord,   ///< 8b. 渐进小鹤音形词组前缀
+    Passthrough,        ///< 非字母词元（数字、标点、既有中文等）原样透传
   };
 
   QString surfaceForm;          ///< 选中后写入/替换的纯净目标文本（英文原词或纯汉字）
@@ -31,9 +39,21 @@ struct PinyinLatticeCell {
   int tokenIndex = 0;         ///< 格位在原始输入中的序号（从 0 开始）
   int tokenStart = 0;         ///< 该 token 在原始输入中的起始 UTF-16 偏移（含）
   int tokenEnd = 0;           ///< 该 token 在原始输入中的结束 UTF-16 偏移（不含）
-  QString originalToken;      ///< 用户原始击键产生的该 token 文本
-  QString manualOverride;     ///< 非空时表示用户手动按数字键选定的目标词形，覆盖输出
-  bool isZeroHitAlphabetic = false;  ///< 纯字母词元在三类词库（含渐进前缀规则内）均无命中时为 true
+  QString originalToken;       ///< 用户原始击键产生的该 token 文本
+  QString autoResolvedSurface; ///< 018：分隔符结束后的非英文零歧义自动直出词形
+  QString manualOverride;      ///< 非空时表示用户手动按数字键选定的目标词形，最高优先级覆盖输出
+  bool isZeroHitAlphabetic = false;  ///< 纯字母词元在全部开启方案（含渐进前缀规则内）均无命中时为 true
+
+  /// 返回生效词形（`manualOverride > autoResolvedSurface > originalToken`）。
+  const QString &effectiveSurface() const {
+    if (!manualOverride.isEmpty()) {
+      return manualOverride;
+    }
+    if (!autoResolvedSurface.isEmpty()) {
+      return autoResolvedSurface;
+    }
+    return originalToken;
+  }
   /// 按方案 B 排序及首页跨类配额排列的候选列表（上限 90 项）；
   /// 零命中字母词元时为空列表；非字母词元恒为长度 1 的 `Source::Passthrough` 列表。
   std::vector<CandidateEntry> candidates;

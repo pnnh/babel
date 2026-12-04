@@ -6,9 +6,10 @@
 
 | 文件 | 条目数 | 用途 |
 | :--- | :--- | :--- |
-| `gwoyeu_8105.dict.yaml` | 9,706 | 简体常用单字码表（源自 `babel/content/dictionaries/8105.dict.yaml`，保留多音字与不同声调读音） |
-| `gwoyeu_base.dict.yaml` | 542,154 | 简体常用词汇码表（**音节空格分隔**，源自 `babel/content/dictionaries/base.dict.yaml`） |
-| `gwoyeu_base_joined.dict.yaml` | 542,154 | 简体常用词汇码表（**自动隔音消歧连写版**，61,025 条存在跨界歧义的词自动插入 `'`） |
+| `gwoyeu_8105.dict.yaml` | 9,474 | 简体常用单字码表（源自白霜 `1.0.6` `8105.dict.yaml`，保留多音字与不同声调读音） |
+| `gwoyeu_base.dict.yaml` | 365,752 | 简体基础词汇码表（**音节空格分隔**，源自白霜 `1.0.6` `base.dict.yaml`） |
+| `gwoyeu_base_joined.dict.yaml` | 365,752 | 简体基础词汇码表（**自动隔音消歧连写版**，33,192 条存在跨界歧义的词自动插入 `'`） |
+| `gwoyeu_ext.dict.yaml` | 235,580 | 简体扩展词汇码表（**音节空格分隔**，源自白霜 `1.0.6` `ext.dict.yaml`） |
 | `scripts/build_gwoyeu_dict.py` | — | 国语罗马字转换与码表构建脚本 |
 | `scripts/test_gwoyeu_dict.py` | — | 规则全量交叉校验与产物完整性单元测试 |
 
@@ -31,7 +32,7 @@
 
 ## 数据来源与协议
 
-- 词条、简体字表与权重：`rime-ice`（`babel/content/dictionaries/8105.dict.yaml`、`base.dict.yaml`），GPLv3。
+- 词条、简体字表与权重：`gaboolic/rime-frost`（1.0.6，衍生自 `iDvel/rime-ice`，位于 `babel/content/dictionaries/`），GPLv3。
 - 声调标注基座：`pypinyin`（内部整合 `mozillazg/pinyin-data` 与 `phrase-pinyin-data`），MIT。
 
 ## 复现构建与测试

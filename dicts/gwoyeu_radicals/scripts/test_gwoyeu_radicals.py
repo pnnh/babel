@@ -90,18 +90,22 @@ class TestGeneratedGwoyeuRadicalsDictionaries(unittest.TestCase):
         collisions = {code: chars for code, chars in code_to_chars.items() if len(chars) > 1}
         self.assertEqual(collisions, {}, msg=f"Single-char collisions remain: {len(collisions)}")
 
-    def test_base_words_full_coverage_and_format(self) -> None:
-        src_base = list(gr_rad.iter_rime_entries(gr_rad.SRC_GR_BASE_PATH))
-        ext_base = self._read_rime_dict(gr_rad.OUT_BASE_PATH, "gwoyeu_radicals_base")
-        self.assertEqual(len(ext_base), len(src_base))
+    def test_words_tables_full_coverage_and_format(self) -> None:
+        for src_path, out_path, dict_name in [
+            (gr_rad.SRC_GR_BASE_PATH, gr_rad.OUT_BASE_PATH, "gwoyeu_radicals_base"),
+            (gr_rad.SRC_GR_EXT_PATH, gr_rad.OUT_EXT_PATH, "gwoyeu_radicals_ext"),
+        ]:
+            src_rows = list(gr_rad.iter_rime_entries(src_path))
+            ext_rows = self._read_rime_dict(out_path, dict_name)
+            self.assertEqual(len(ext_rows), len(src_rows))
 
-        src_words = {w for w, _, _ in src_base}
-        ext_words = {w for w, _, _ in ext_base}
-        self.assertEqual(src_words, ext_words)
+            src_words = {w for w, _, _ in src_rows}
+            ext_words = {w for w, _, _ in ext_rows}
+            self.assertEqual(src_words, ext_words)
 
-        for word, ext_col, _wt in ext_base:
-            syls = ext_col.split(" ")
-            self.assertTrue(all(s.isascii() and s.islower() and s.isalpha() for s in syls), msg=f"{word}: {ext_col!r}")
+            for word, ext_col, _wt in ext_rows:
+                syls = ext_col.split(" ")
+                self.assertTrue(all(s.isascii() and s.islower() and s.isalpha() for s in syls), msg=f"{word}: {ext_col!r}")
 
 
 if __name__ == "__main__":

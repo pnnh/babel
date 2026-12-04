@@ -41,7 +41,7 @@ void deployBundledDictionariesIfNeeded() {
   }
 
   std::error_code ec;
-  std::filesystem::create_directories(destDir, ec);
+  std::filesystem::create_directories(destDir / "schemes", ec);
   if (ec) {
     spdlog::error("main: 创建约定词库目录失败 {}: {}", destDir.string(), ec.message());
     return;
@@ -53,21 +53,24 @@ void deployBundledDictionariesIfNeeded() {
       "8105.dict.yaml",
       "LICENSE-rime-frost.txt",
       "NOTICE-rime-frost.txt",
+      "schemes/xiaohe_shapes.tsv",
+      "schemes/gwoyeu_radicals_8105.dict.yaml",
+      "schemes/gwoyeu_radicals_top30k.dict.yaml",
   };
   int copiedCount = 0;
   bool allCopied = true;
-  for (const char *fileName : kBundledFiles) {
-    QFile src(QStringLiteral(":/qt/qml/quick/content/dictionaries/%1").arg(QString::fromLatin1(fileName)));
+  for (const char *relPath : kBundledFiles) {
+    QFile src(QStringLiteral(":/qt/qml/quick/content/dictionaries/%1").arg(QString::fromLatin1(relPath)));
     if (!src.exists()) {
-      spdlog::warn("main: 内嵌词库资源缺失，无法部署 {}", fileName);
+      spdlog::warn("main: 内嵌词库资源缺失，无法部署 {}", relPath);
       allCopied = false;
       continue;
     }
-    const std::filesystem::path destPath = destDir / fileName;
+    const std::filesystem::path destPath = destDir / relPath;
     std::filesystem::remove(destPath, ec);
     const QString destPathQStr = QString::fromStdString(destPath.string());
     if (!src.copy(destPathQStr)) {
-      spdlog::warn("main: 复制内嵌词库资源到约定目录失败 {} -> {}", fileName, destPath.string());
+      spdlog::warn("main: 复制内嵌词库资源到约定目录失败 {} -> {}", relPath, destPath.string());
       allCopied = false;
       continue;
     }
@@ -95,7 +98,7 @@ void deployBundledDictionariesIfNeeded() {
                  copiedCount, expectedVersion, destDir.string());
   } else {
     spdlog::warn("main: 随包词库同步未完全成功（copied={}/{}, dbResetOk={}），暂不写入版本哨兵以便下次重试",
-                 copiedCount, 5, dbResetOk);
+                 copiedCount, 8, dbResetOk);
   }
 }
 

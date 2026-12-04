@@ -32,4 +32,20 @@ std::filesystem::path DictionaryPaths::conventionalDictionaryVersionFilePath() {
   return conventionalDictionaryDirectory() / ".bundled-dict-version";
 }
 
+std::filesystem::path DictionaryPaths::conventionalSchemesDirectory() {
+  return conventionalDictionaryDirectory() / "schemes";
+}
+
+std::filesystem::path DictionaryPaths::conventionalXiaoheShapesFilePath() {
+  return conventionalSchemesDirectory() / "xiaohe_shapes.tsv";
+}
+
+std::filesystem::path DictionaryPaths::conventionalGwoyeu8105FilePath() {
+  return conventionalSchemesDirectory() / "gwoyeu_radicals_8105.dict.yaml";
+}
+
+std::filesystem::path DictionaryPaths::conventionalGwoyeuWordsFilePath() {
+  return conventionalSchemesDirectory() / "gwoyeu_radicals_top30k.dict.yaml";
+}
+
 }  // namespace babel::fastpath

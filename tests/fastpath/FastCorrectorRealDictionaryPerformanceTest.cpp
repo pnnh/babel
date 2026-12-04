@@ -48,9 +48,16 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, BuildLatticeStaysFastWithUnifie
     GTEST_SKIP() << "词库目录存在但词条数过少（" << totalLoaded << " 条），跳过真实规模延迟验证。";
   }
 
-  // SC-001：白霜 1.0.6 全量随包词库较旧雾凇（88万+）精简 >30%，预期约 58万–63万条。
-  EXPECT_GE(totalLoaded, 550000);
-  EXPECT_LE(totalLoaded, 640000);
+  // SC-001：白霜 1.0.6 随包精简至 8105（8,529）+ 统一权重 Top 10 万词，合计约 10.85 万条。
+  EXPECT_GE(totalLoaded, 105000);
+  EXPECT_LE(totalLoaded, 112000);
+
+  // SC-002：验证 schemes/ 子目录不含小鹤冗余大词表，仅保留鹤形码表与国罗+部首文件。
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "schemes" / "xiaohe_shapes.tsv"));
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "schemes" / "gwoyeu_radicals_8105.dict.yaml"));
+  EXPECT_TRUE(std::filesystem::exists(dictDir / "schemes" / "gwoyeu_radicals_top30k.dict.yaml"));
+  EXPECT_FALSE(std::filesystem::exists(dictDir / "schemes" / "xiaohe_base.dict.yaml"));
+  EXPECT_FALSE(std::filesystem::exists(dictDir / "schemes" / "xiaohe_ext.dict.yaml"));
 
   const auto entries = babel::fastpath::loadAllDictionaryEntries(db);
   sqlite3_close(db);
@@ -114,7 +121,7 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, BuildLatticeStaysFastWithUnifie
       QStringLiteral("wo zh"),
   };
 
-  // SC-004：预热后全量 60 万级白霜词库 buildLattice() 单次延迟稳定在 15ms 以内。
+  // SC-001：预热后 10.85 万级精简白霜词库 buildLattice() 单次延迟稳定在 5ms 以内。
   (void)corrector.buildLattice(samples.front(), static_cast<int>(samples.front().size()));
 
   for (const auto &sample : samples) {
@@ -123,6 +130,6 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, BuildLatticeStaysFastWithUnifie
     const auto elapsedMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     EXPECT_GT(lattice.cells.size(), 0u);
-    EXPECT_LT(elapsedMs, 15) << "sample = " << sample.toStdString();
+    EXPECT_LT(elapsedMs, 5) << "sample = " << sample.toStdString();
   }
 }

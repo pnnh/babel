@@ -50,9 +50,13 @@ class RimeDictLoader {
   static std::vector<RimeDictionarySourceFile> loadDictionaryDirectory(sqlite3 *db,
                                                                         const std::filesystem::path &dir);
 
-  /// 017-rime-frost-dictionary-upgrade：检测约定词库目录是否需要同步随包词库
-  /// （版本哨兵 `.bundled-dict-version` 缺失、内容与 `expectedVersion` 不符，或
-  /// 任一随包核心文件缺失时返回 true）。
+  /// 018-multi-scheme-compact-dict：从单个 `.dict.yaml` 文件直接读取解析词典条目
+  /// （供 `schemes/` 辅助方案按需加载进内存 Trie，不写入主全拼 SQLite 表）。
+  static std::vector<DictionaryEntry> loadEntriesFromFile(const std::filesystem::path &filePath,
+                                                          RimeDictionarySourceFile *outSourceFile = nullptr);
+
+  /// 017-rime-frost-dictionary-upgrade / 018-multi-scheme-compact-dict：检测约定词库
+  /// 目录是否需要同步随包词库（版本哨兵缺失、不符，或任一随包核心/schemes 文件缺失时返回 true）。
   static bool needsBundledDictionarySync(const std::filesystem::path &dictDir,
                                          const std::string &expectedVersion);
 

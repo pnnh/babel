@@ -163,6 +163,143 @@ Rectangle {
             }
         }
 
+        // 018-multi-scheme-compact-dict（T013）：中文输入方案独立开关与无歧义编码自动转写开关
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: "#3d3d3d"
+        }
+
+        Text {
+            width: parent.width
+            text: "中文输入方案（全拼默认开，可组合开启低重码方案）"
+            color: "#aaaaaa"
+            font.pixelSize: 13
+        }
+
+        Column {
+            width: parent.width
+            spacing: 6
+
+            Row {
+                spacing: 8
+                Rectangle {
+                    width: 36
+                    height: 20
+                    radius: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: SessionController.pinyinSchemeEnabled ? "#4caf50" : "#555555"
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#ffffff"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: SessionController.pinyinSchemeEnabled ? parent.width - width - 2 : 2
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: SessionController.pinyinSchemeEnabled = !SessionController.pinyinSchemeEnabled
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "全拼（白霜 Top 10万词库，至少保留一项开启）"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+            }
+
+            Row {
+                spacing: 8
+                Rectangle {
+                    width: 36
+                    height: 20
+                    radius: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: SessionController.xiaoheSchemeEnabled ? "#4caf50" : "#555555"
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#ffffff"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: SessionController.xiaoheSchemeEnabled ? parent.width - width - 2 : 2
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: SessionController.xiaoheSchemeEnabled = !SessionController.xiaoheSchemeEnabled
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "小鹤音形（8105单字 + Top 3万四码词）"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+            }
+
+            Row {
+                spacing: 8
+                Rectangle {
+                    width: 36
+                    height: 20
+                    radius: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: SessionController.gwoyeuSchemeEnabled ? "#4caf50" : "#555555"
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#ffffff"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: SessionController.gwoyeuSchemeEnabled ? parent.width - width - 2 : 2
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: SessionController.gwoyeuSchemeEnabled = !SessionController.gwoyeuSchemeEnabled
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "国语罗马字 + 康熙部首后缀（8105单字 + Top 3万词）"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+            }
+
+            Row {
+                spacing: 8
+                Rectangle {
+                    width: 36
+                    height: 20
+                    radius: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: SessionController.autoResolveUnambiguousEnabled ? "#4caf50" : "#555555"
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#ffffff"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: SessionController.autoResolveUnambiguousEnabled ? parent.width - width - 2 : 2
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: SessionController.autoResolveUnambiguousEnabled = !SessionController.autoResolveUnambiguousEnabled
+                    }
+                }
+                Text {
+                    width: settingsPanel.width - 68
+                    anchors.verticalCenter: parent.verticalCenter
+                    wrapMode: Text.WordWrap
+                    text: "无歧义编码自动转写（敲空格/标点结束非英文且零歧义唯一国罗/小鹤编码时直出汉字）"
+                    color: "#aaaaaa"
+                    font.pixelSize: 12
+                }
+            }
+        }
+
         // 016-neural-context-reranker（T010）：轻量本地语义上下文重排开关与模型可用性状态展示
         Row {
             width: parent.width
@@ -265,12 +402,11 @@ Rectangle {
             }
         }
 
-        // 017-rime-frost-dictionary-upgrade（T009，GPLv3 copyleft 履约）：随包分发的拼音词库
-        // 数据来源与许可证声明。
+        // 018-multi-scheme-compact-dict（T013，GPLv3 / LGPL-3.0 / Unicode 合规履约）：
         Text {
             width: parent.width
             wrapMode: Text.WordWrap
-            text: "拼音词库数据来源于 gaboolic/rime-frost（1.0.6，GPLv3，衍生自 iDvel/rime-ice），详见随包 LICENSE-rime-frost.txt / NOTICE-rime-frost.txt"
+            text: "拼音词库源自 gaboolic/rime-frost（1.0.6 Top 10万裁剪，GPLv3，衍生自 iDvel/rime-ice）；小鹤鹤形码源自 boomker/rime-fast-xhup（LGPL-3.0）；国罗部首源自 Unihan（Unicode License），详见随包 LICENSE-rime-frost.txt / NOTICE-rime-frost.txt"
             color: "#666666"
             font.pixelSize: 11
         }

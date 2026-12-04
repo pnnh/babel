@@ -14,6 +14,7 @@
 #include "babel/src/fastpath/NeuralContextCache.h"
 #include "babel/src/fastpath/NeuralContextPredictor.h"
 #include "babel/src/fastpath/UserLexiconStore.h"
+#include "babel/src/fastpath/XiaoheEncoder.h"
 #include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
 #include "babel/src/session/OutputPreviewTypes.h"
@@ -77,6 +78,15 @@ class SessionController : public QObject {
                  NOTIFY neuralRerankerStateChanged)
   Q_PROPERTY(bool neuralRerankerAvailable READ neuralRerankerAvailable NOTIFY neuralRerankerStateChanged)
   Q_PROPERTY(QString neuralRerankerModelName READ neuralRerankerModelName NOTIFY neuralRerankerStateChanged)
+  // 018-multi-scheme-compact-dict：三种中文输入方案开关 + 分隔符零歧义自动转写开关（持久化）
+  Q_PROPERTY(bool pinyinSchemeEnabled READ pinyinSchemeEnabled WRITE setPinyinSchemeEnabled
+                 NOTIFY inputSchemesChanged)
+  Q_PROPERTY(bool xiaoheSchemeEnabled READ xiaoheSchemeEnabled WRITE setXiaoheSchemeEnabled
+                 NOTIFY inputSchemesChanged)
+  Q_PROPERTY(bool gwoyeuSchemeEnabled READ gwoyeuSchemeEnabled WRITE setGwoyeuSchemeEnabled
+                 NOTIFY inputSchemesChanged)
+  Q_PROPERTY(bool autoResolveUnambiguousEnabled READ autoResolveUnambiguousEnabled
+                 WRITE setAutoResolveUnambiguousEnabled NOTIFY inputSchemesChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 9;
@@ -121,6 +131,18 @@ class SessionController : public QObject {
   void setNeuralRerankerEnabled(bool enabled);
   bool neuralRerankerAvailable() const;
   QString neuralRerankerModelName() const;
+
+  /// 018-multi-scheme-compact-dict：多中文输入方案与零歧义自动转写开关（支持 QSettings 持久化）。
+  bool pinyinSchemeEnabled() const { return m_pinyinSchemeEnabled; }
+  void setPinyinSchemeEnabled(bool enabled);
+  bool xiaoheSchemeEnabled() const { return m_xiaoheSchemeEnabled; }
+  void setXiaoheSchemeEnabled(bool enabled);
+  bool gwoyeuSchemeEnabled() const { return m_gwoyeuSchemeEnabled; }
+  void setGwoyeuSchemeEnabled(bool enabled);
+  bool autoResolveUnambiguousEnabled() const { return m_autoResolveUnambiguousEnabled; }
+  void setAutoResolveUnambiguousEnabled(bool enabled);
+  /// 供测试注入隔离的 QSettings INI 存储路径（避免读写开发者真实用户偏好文件）。
+  void setSchemeSettingsFilePath(const QString &iniFilePath);
 
   /// 供测试/集成装配注入依赖（非 QML 可见），均为非拥有裸指针语义以外的所有权转移。
   void setFastCorrector(std::unique_ptr<babel::fastpath::FastCorrector> corrector);
@@ -237,6 +259,8 @@ class SessionController : public QObject {
   void userLexiconChanged();
   /// 016-neural-context-reranker：轻量语义重排开关、模型加载状态变化后发出
   void neuralRerankerStateChanged();
+  /// 018-multi-scheme-compact-dict：任一中文输入方案开关或自动转写开关变化时发出
+  void inputSchemesChanged();
 
  private:
   void clearImeBuffersOnly();
@@ -248,6 +272,10 @@ class SessionController : public QObject {
   void triggerNeuralPrefetch(const babel::fastpath::ContextWindow &ctx);
   void rebuildDebugPreviewText();
   void refreshNormalizedAndSlowPath();
+  void loadInputSchemeSettings();
+  void saveInputSchemeSettings() const;
+  void ensureAuxiliarySchemeDataLoaded();
+  void applyInputSchemeOptionsToCorrector();
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
 
   void onSlowPathTriggered(const QString &inputSnapshot);
@@ -274,6 +302,20 @@ class SessionController : public QObject {
   std::shared_ptr<babel::fastpath::NeuralContextCache> m_neuralContextCache;
   std::shared_ptr<babel::fastpath::IContextReranker> m_contextReranker;
   bool m_neuralRerankerEnabled = true;
+
+  // 018-multi-scheme-compact-dict：输入方案开关状态、持久化路径与按需辅助数据缓存
+  bool m_pinyinSchemeEnabled = true;
+  bool m_xiaoheSchemeEnabled = false;
+  bool m_gwoyeuSchemeEnabled = false;
+  bool m_autoResolveUnambiguousEnabled = false;
+  bool m_autoResolveUserTouched = false;
+  bool m_schemeSettingsPersistenceEnabled = false;
+  QString m_schemeSettingsFilePath;
+  bool m_useProductionSchemePaths = false;
+  bool m_xiaoheDataLoaded = false;
+  bool m_gwoyeuDataLoaded = false;
+  babel::fastpath::XiaoheEncoder::ShapeMap m_xiaoheShapes;
+  std::vector<babel::fastpath::DictionaryEntry> m_gwoyeuEntries;
   std::unique_ptr<babel::slowpath::DebounceScheduler> m_debounceScheduler;
   // 002-lattice-dict-model-switch（research.md §8）：由 unique_ptr 改为
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例

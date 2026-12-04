@@ -2,6 +2,7 @@
 
 #include <QMetaObject>
 #include <QPointer>
+#include <QSettings>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
@@ -12,6 +13,7 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 #include <thread>
 #include <unordered_set>
@@ -152,7 +154,7 @@ babel::fastpath::ContextWindow buildContextWindow(const babel::fastpath::PinyinL
   ctx.precedingTokens.reserve(limit);
   for (std::size_t i = 0; i < limit; ++i) {
     const auto &cell = lattice.cells[i];
-    const QString &rawTok = cell.manualOverride.isEmpty() ? cell.originalToken : cell.manualOverride;
+    const QString &rawTok = cell.effectiveSurface();
     const std::string normalized = babel::fastpath::UserLexiconStore::normalizeToken(rawTok.toStdString());
     if (!normalized.empty()) {
       ctx.precedingTokens.push_back(normalized);
@@ -164,8 +166,21 @@ babel::fastpath::ContextWindow buildContextWindow(const babel::fastpath::PinyinL
 }  // namespace
 
 void SessionController::bootstrapPlatformDefaults() {
-  m_fastCorrector = std::make_unique<babel::fastpath::FastCorrector>(loadProductionDictionaryEntries(),
-                                                                       loadProductionCommonEnglishWords());
+  m_schemeSettingsPersistenceEnabled = true;
+  m_useProductionSchemePaths = true;
+  loadInputSchemeSettings();
+  ensureAuxiliarySchemeDataLoaded();
+
+  babel::fastpath::FastCorrectorOptions fastOpts;
+  fastOpts.enablePinyin = m_pinyinSchemeEnabled;
+  fastOpts.enableXiaohe = m_xiaoheSchemeEnabled;
+  fastOpts.enableGwoyeuRadicals = m_gwoyeuSchemeEnabled;
+  fastOpts.autoResolveUnambiguous = m_autoResolveUnambiguousEnabled;
+
+  m_fastCorrector = std::make_unique<babel::fastpath::FastCorrector>(
+      loadProductionDictionaryEntries(), loadProductionCommonEnglishWords(), fastOpts, m_xiaoheShapes,
+      m_gwoyeuEntries);
+  emit inputSchemesChanged();
   m_userLexiconStore = std::make_shared<babel::fastpath::UserLexiconStore>(
       babel::fastpath::DictionaryPaths::conventionalUserLexiconDbPath(),
       babel::fastpath::DictionaryPaths::conventionalStaticBigramsFilePath());
@@ -274,6 +289,176 @@ bool SessionController::neuralRerankerAvailable() const {
 
 QString SessionController::neuralRerankerModelName() const {
   return m_neuralContextCache ? QString::fromStdString(m_neuralContextCache->modelName()) : QString();
+}
+
+void SessionController::setSchemeSettingsFilePath(const QString &iniFilePath) {
+  m_schemeSettingsFilePath = iniFilePath;
+  m_schemeSettingsPersistenceEnabled = true;
+  loadInputSchemeSettings();
+  ensureAuxiliarySchemeDataLoaded();
+  applyInputSchemeOptionsToCorrector();
+  emit inputSchemesChanged();
+}
+
+void SessionController::loadInputSchemeSettings() {
+  auto loadFrom = [&](QSettings &settings) {
+    settings.beginGroup(QStringLiteral("inputSchemes"));
+    m_pinyinSchemeEnabled = settings.value(QStringLiteral("pinyinEnabled"), true).toBool();
+    m_xiaoheSchemeEnabled = settings.value(QStringLiteral("xiaoheEnabled"), false).toBool();
+    m_gwoyeuSchemeEnabled = settings.value(QStringLiteral("gwoyeuEnabled"), false).toBool();
+    m_autoResolveUnambiguousEnabled =
+        settings.value(QStringLiteral("autoResolveUnambiguous"), false).toBool();
+    m_autoResolveUserTouched = settings.value(QStringLiteral("autoResolveUserTouched"), false).toBool();
+    settings.endGroup();
+  };
+
+  if (m_schemeSettingsFilePath.isEmpty()) {
+    QSettings settings(QStringLiteral("Babel"), QStringLiteral("Babel"));
+    loadFrom(settings);
+  } else {
+    QSettings settings(m_schemeSettingsFilePath, QSettings::IniFormat);
+    loadFrom(settings);
+  }
+
+  // 防全关闭异常配置兜底：至少保证全拼或一种方案处于启用态
+  if (!m_pinyinSchemeEnabled && !m_xiaoheSchemeEnabled && !m_gwoyeuSchemeEnabled) {
+    m_pinyinSchemeEnabled = true;
+  }
+}
+
+void SessionController::saveInputSchemeSettings() const {
+  if (!m_schemeSettingsPersistenceEnabled) {
+    return;
+  }
+  auto writeTo = [&](QSettings &settings) {
+    settings.beginGroup(QStringLiteral("inputSchemes"));
+    settings.setValue(QStringLiteral("pinyinEnabled"), m_pinyinSchemeEnabled);
+    settings.setValue(QStringLiteral("xiaoheEnabled"), m_xiaoheSchemeEnabled);
+    settings.setValue(QStringLiteral("gwoyeuEnabled"), m_gwoyeuSchemeEnabled);
+    settings.setValue(QStringLiteral("autoResolveUnambiguous"), m_autoResolveUnambiguousEnabled);
+    settings.setValue(QStringLiteral("autoResolveUserTouched"), m_autoResolveUserTouched);
+    settings.endGroup();
+    settings.sync();
+  };
+
+  if (m_schemeSettingsFilePath.isEmpty()) {
+    QSettings settings(QStringLiteral("Babel"), QStringLiteral("Babel"));
+    writeTo(settings);
+  } else {
+    QSettings settings(m_schemeSettingsFilePath, QSettings::IniFormat);
+    writeTo(settings);
+  }
+}
+
+void SessionController::ensureAuxiliarySchemeDataLoaded() {
+  if (!m_useProductionSchemePaths) {
+    return;
+  }
+  bool loadedAnyNew = false;
+  if (m_xiaoheSchemeEnabled && !m_xiaoheDataLoaded) {
+    m_xiaoheShapes = babel::fastpath::XiaoheEncoder::loadShapesFromFile(
+        babel::fastpath::DictionaryPaths::conventionalXiaoheShapesFilePath());
+    m_xiaoheDataLoaded = true;
+    loadedAnyNew = true;
+    spdlog::info("SessionController: 已按需加载小鹤单字鹤形码 {} 字", m_xiaoheShapes.size());
+  }
+  if (m_gwoyeuSchemeEnabled && !m_gwoyeuDataLoaded) {
+    auto grChars = babel::fastpath::RimeDictLoader::loadEntriesFromFile(
+        babel::fastpath::DictionaryPaths::conventionalGwoyeu8105FilePath());
+    auto grWords = babel::fastpath::RimeDictLoader::loadEntriesFromFile(
+        babel::fastpath::DictionaryPaths::conventionalGwoyeuWordsFilePath());
+    m_gwoyeuEntries.clear();
+    m_gwoyeuEntries.reserve(grChars.size() + grWords.size());
+    m_gwoyeuEntries.insert(m_gwoyeuEntries.end(), std::make_move_iterator(grChars.begin()),
+                           std::make_move_iterator(grChars.end()));
+    m_gwoyeuEntries.insert(m_gwoyeuEntries.end(), std::make_move_iterator(grWords.begin()),
+                           std::make_move_iterator(grWords.end()));
+    m_gwoyeuDataLoaded = true;
+    loadedAnyNew = true;
+    spdlog::info("SessionController: 已按需加载国罗+部首精简码表 {} 条", m_gwoyeuEntries.size());
+  }
+  if (loadedAnyNew && m_fastCorrector) {
+    m_fastCorrector->setAuxiliarySchemeData(m_xiaoheShapes, m_gwoyeuEntries);
+  }
+}
+
+void SessionController::applyInputSchemeOptionsToCorrector() {
+  if (m_fastCorrector) {
+    babel::fastpath::FastCorrectorOptions opts = m_fastCorrector->options();
+    opts.enablePinyin = m_pinyinSchemeEnabled;
+    opts.enableXiaohe = m_xiaoheSchemeEnabled;
+    opts.enableGwoyeuRadicals = m_gwoyeuSchemeEnabled;
+    opts.autoResolveUnambiguous = m_autoResolveUnambiguousEnabled;
+    m_fastCorrector->updateOptions(opts);
+  }
+  if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
+    submitKeystrokes(m_rawDraft.content, m_lastCursorPosition);
+    emit imeCompositionChanged();
+  } else if (!m_imeComposingText.empty() && m_fastCorrector) {
+    syncImeComposingPipeline();
+  }
+}
+
+void SessionController::setPinyinSchemeEnabled(bool enabled) {
+  if (m_pinyinSchemeEnabled == enabled) {
+    return;
+  }
+  if (!enabled && !m_xiaoheSchemeEnabled && !m_gwoyeuSchemeEnabled) {
+    emit inputSchemesChanged();  // 至少保留一种方案开启
+    return;
+  }
+  m_pinyinSchemeEnabled = enabled;
+  saveInputSchemeSettings();
+  emit inputSchemesChanged();
+  applyInputSchemeOptionsToCorrector();
+}
+
+void SessionController::setXiaoheSchemeEnabled(bool enabled) {
+  if (m_xiaoheSchemeEnabled == enabled) {
+    return;
+  }
+  if (!enabled && !m_pinyinSchemeEnabled && !m_gwoyeuSchemeEnabled) {
+    emit inputSchemesChanged();  // 至少保留一种方案开启
+    return;
+  }
+  m_xiaoheSchemeEnabled = enabled;
+  if (enabled && !m_autoResolveUserTouched) {
+    m_autoResolveUnambiguousEnabled = true;
+  }
+  saveInputSchemeSettings();
+  ensureAuxiliarySchemeDataLoaded();
+  emit inputSchemesChanged();
+  applyInputSchemeOptionsToCorrector();
+}
+
+void SessionController::setGwoyeuSchemeEnabled(bool enabled) {
+  if (m_gwoyeuSchemeEnabled == enabled) {
+    return;
+  }
+  if (!enabled && !m_pinyinSchemeEnabled && !m_xiaoheSchemeEnabled) {
+    emit inputSchemesChanged();  // 至少保留一种方案开启
+    return;
+  }
+  m_gwoyeuSchemeEnabled = enabled;
+  if (enabled && !m_autoResolveUserTouched) {
+    m_autoResolveUnambiguousEnabled = true;
+  }
+  saveInputSchemeSettings();
+  ensureAuxiliarySchemeDataLoaded();
+  emit inputSchemesChanged();
+  applyInputSchemeOptionsToCorrector();
+}
+
+void SessionController::setAutoResolveUnambiguousEnabled(bool enabled) {
+  m_autoResolveUserTouched = true;
+  if (m_autoResolveUnambiguousEnabled == enabled) {
+    saveInputSchemeSettings();
+    return;
+  }
+  m_autoResolveUnambiguousEnabled = enabled;
+  saveInputSchemeSettings();
+  emit inputSchemesChanged();
+  applyInputSchemeOptionsToCorrector();
 }
 
 void SessionController::triggerNeuralPrefetch(const babel::fastpath::ContextWindow &ctx) {
@@ -597,7 +782,7 @@ void SessionController::rebuildDebugPreviewText() {
       if (cell.tokenStart > cursor && cell.tokenStart <= raw.size()) {
         result += raw.mid(cursor, cell.tokenStart - cursor);
       }
-      result += cell.manualOverride.isEmpty() ? cell.originalToken : cell.manualOverride;
+      result += cell.effectiveSurface();
       cursor = std::min(cell.tokenEnd, static_cast<int>(raw.size()));
     }
     if (cursor < raw.size()) {

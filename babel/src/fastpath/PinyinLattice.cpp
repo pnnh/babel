@@ -23,7 +23,7 @@ QString PinyinLattice::toDisplayText() const {
   bool prevOutputWasLatin = false;
   bool firstCell = true;
   for (const auto &cell : cells) {
-    const QString &surface = cell.manualOverride.isEmpty() ? cell.originalToken : cell.manualOverride;
+    const QString &surface = cell.effectiveSurface();
     if (surface.isEmpty()) {
       continue;
     }

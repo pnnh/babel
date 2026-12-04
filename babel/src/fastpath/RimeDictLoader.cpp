@@ -48,13 +48,22 @@ std::vector<std::string> splitLines(const std::string &content) {
 
 /// 将 Rime 拼音列（音节间以空格分隔，如 "shao kao"）拆分为全拼（无空格拼接，如
 /// "shaokao"）与简拼（各音节首字母拼接，如 "sk"）。
-void derivePinyinForms(const std::string &pinyinColumn, std::string *outFull, std::string *outAbbrev) {
+void derivePinyinForms(const std::string &pinyinColumn, std::string *outFull, std::string *outAbbrev,
+                       std::string *outSyllables) {
   std::istringstream iss(pinyinColumn);
   std::string syllable;
+  bool first = true;
   while (iss >> syllable) {
     *outFull += syllable;
     if (!syllable.empty()) {
       outAbbrev->push_back(syllable.front());
+      if (outSyllables) {
+        if (!first) {
+          outSyllables->push_back(' ');
+        }
+        *outSyllables += syllable;
+        first = false;
+      }
     }
   }
 }
@@ -165,7 +174,7 @@ std::vector<DictionaryEntry> RimeDictLoader::parseDictionaryFileContent(const st
 
     DictionaryEntry entry;
     entry.surfaceForm = surfaceForm;
-    derivePinyinForms(pinyinColumn, &entry.pinyinFull, &entry.pinyinAbbrev);
+    derivePinyinForms(pinyinColumn, &entry.pinyinFull, &entry.pinyinAbbrev, &entry.pinyinSyllables);
     entry.frequencyWeight = weight;
     entries.push_back(std::move(entry));
   }
@@ -234,6 +243,33 @@ std::vector<RimeDictionarySourceFile> RimeDictLoader::loadDictionaryDirectory(sq
   return sources;
 }
 
+std::vector<DictionaryEntry> RimeDictLoader::loadEntriesFromFile(const std::filesystem::path &filePath,
+                                                                 RimeDictionarySourceFile *outSourceFile) {
+  std::error_code ec;
+  if (filePath.empty() || !std::filesystem::is_regular_file(filePath, ec) || ec) {
+    if (outSourceFile) {
+      outSourceFile->filePath = filePath;
+      outSourceFile->loadStatus = RimeDictionarySourceFile::LoadStatus::Skipped;
+    }
+    return {};
+  }
+  std::ifstream ifs(filePath, std::ios::binary);
+  if (!ifs) {
+    if (outSourceFile) {
+      outSourceFile->filePath = filePath;
+      outSourceFile->loadStatus = RimeDictionarySourceFile::LoadStatus::Skipped;
+    }
+    spdlog::warn("[RimeDictLoader] loadEntriesFromFile cannot open {}", filePath.string());
+    return {};
+  }
+  std::ostringstream oss;
+  oss << ifs.rdbuf();
+  if (outSourceFile) {
+    outSourceFile->filePath = filePath;
+  }
+  return parseDictionaryFileContent(oss.str(), outSourceFile);
+}
+
 bool RimeDictLoader::needsBundledDictionarySync(const std::filesystem::path &dictDir,
                                                 const std::string &expectedVersion) {
   std::error_code ec;
@@ -262,9 +298,12 @@ bool RimeDictLoader::needsBundledDictionarySync(const std::filesystem::path &dic
       "ext.dict.yaml",
       "LICENSE-rime-frost.txt",
       "NOTICE-rime-frost.txt",
+      "schemes/xiaohe_shapes.tsv",
+      "schemes/gwoyeu_radicals_8105.dict.yaml",
+      "schemes/gwoyeu_radicals_top30k.dict.yaml",
   };
-  for (const char *fileName : kBundledRequiredFiles) {
-    const std::filesystem::path requiredPath = dictDir / fileName;
+  for (const char *relPath : kBundledRequiredFiles) {
+    const std::filesystem::path requiredPath = dictDir / relPath;
     if (!std::filesystem::is_regular_file(requiredPath, ec) || ec) {
       return true;
     }
