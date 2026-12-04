@@ -11,6 +11,7 @@
 
 #include "babel/src/fastpath/ContextReranker.h"
 #include "babel/src/fastpath/FastCorrector.h"
+#include "babel/src/fastpath/GwoyeuRadicalTable.h"
 #include "babel/src/fastpath/NeuralContextCache.h"
 #include "babel/src/fastpath/NeuralContextPredictor.h"
 #include "babel/src/fastpath/UserLexiconStore.h"
@@ -316,6 +317,7 @@ class SessionController : public QObject {
   bool m_gwoyeuDataLoaded = false;
   babel::fastpath::XiaoheEncoder::ShapeMap m_xiaoheShapes;
   std::vector<babel::fastpath::DictionaryEntry> m_gwoyeuEntries;
+  babel::fastpath::GwoyeuRadicalTable m_gwoyeuRadicals;
   std::unique_ptr<babel::slowpath::DebounceScheduler> m_debounceScheduler;
   // 002-lattice-dict-model-switch（research.md §8）：由 unique_ptr 改为
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例

@@ -241,7 +241,7 @@ TEST(RimeDictLoaderTest, BundledVersionSyncDetectsMissingMismatchAndMatches) {
   // 1. 哨兵与随包文件均缺失 -> 需要同步
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
-  // 2. 写入根目录 5 文件及 schemes 3 文件，但缺少版本哨兵 -> 仍需同步（覆盖老环境首次识别）
+  // 2. 写入根目录 5 文件及 schemes 4 文件，但缺少版本哨兵 -> 仍需同步（覆盖老环境首次识别）
   writeFile(dir / "8105.dict.yaml", "---\nname: 8105\n...\n");
   writeFile(dir / "base.dict.yaml", "---\nname: base\n...\n");
   writeFile(dir / "ext.dict.yaml", "---\nname: ext\n...\n");
@@ -249,8 +249,9 @@ TEST(RimeDictLoaderTest, BundledVersionSyncDetectsMissingMismatchAndMatches) {
   writeFile(dir / "NOTICE-rime-frost.txt", "Notice");
   std::filesystem::create_directories(dir / "schemes");
   writeFile(dir / "schemes" / "xiaohe_shapes.tsv", "中\tll\n");
-  writeFile(dir / "schemes" / "gwoyeu_radicals_8105.dict.yaml", "---\nname: gr8105\n...\n中\tjongk\t1\n");
-  writeFile(dir / "schemes" / "gwoyeu_radicals_top30k.dict.yaml", "---\nname: gr30k\n...\n中国\tjongk gwo\t1\n");
+  writeFile(dir / "schemes" / "gwoyeu_8105.dict.yaml", "---\nname: g8105\n...\n中\tjong\t1\n");
+  writeFile(dir / "schemes" / "gwoyeu_top100k.dict.yaml", "---\nname: g100k\n...\n中国\tjong gwo\t1\n");
+  writeFile(dir / "schemes" / "gwoyeu_radicals.tsv", "中\t*\tdm\n");
   EXPECT_TRUE(RimeDictLoader::needsBundledDictionarySync(dir, expectedVersion));
 
   // 3. 写入不匹配版本 -> 仍需同步
@@ -308,8 +309,9 @@ TEST(RimeDictLoaderTest, UpgradeResetRebuildsIndexAndPreservesUserLexiconAndCust
   writeFile(dictDir / "NOTICE-rime-frost.txt", "Frost Notice");
   std::filesystem::create_directories(dictDir / "schemes");
   writeFile(dictDir / "schemes" / "xiaohe_shapes.tsv", "中\tll\n");
-  writeFile(dictDir / "schemes" / "gwoyeu_radicals_8105.dict.yaml", "---\nname: gr8105\n...\n中\tjongk\t1\n");
-  writeFile(dictDir / "schemes" / "gwoyeu_radicals_top30k.dict.yaml", "---\nname: gr30k\n...\n中国\tjongk gwo\t1\n");
+  writeFile(dictDir / "schemes" / "gwoyeu_8105.dict.yaml", "---\nname: g8105\n...\n中\tjong\t1\n");
+  writeFile(dictDir / "schemes" / "gwoyeu_top100k.dict.yaml", "---\nname: g100k\n...\n中国\tjong gwo\t1\n");
+  writeFile(dictDir / "schemes" / "gwoyeu_radicals.tsv", "中\t*\tdm\n");
   std::filesystem::remove(dictDir / "LICENSE-rime-ice.txt");
   std::filesystem::remove(dictDir / "NOTICE-rime-ice.txt");
 

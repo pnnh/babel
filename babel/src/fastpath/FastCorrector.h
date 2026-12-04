@@ -7,6 +7,7 @@
 
 #include "babel/src/fastpath/DictionarySchema.h"
 #include "babel/src/fastpath/EnglishWordList.h"
+#include "babel/src/fastpath/GwoyeuRadicalTable.h"
 #include "babel/src/fastpath/PinyinLattice.h"
 #include "babel/src/fastpath/PinyinTrie.h"
 #include "babel/src/fastpath/XiaoheEncoder.h"
@@ -33,16 +34,18 @@ class FastCorrector {
                          EnglishWordList commonEnglishWords = EnglishWordList(),
                          FastCorrectorOptions options = {},
                          XiaoheEncoder::ShapeMap xiaoheShapes = {},
-                         std::vector<DictionaryEntry> gwoyeuEntries = {});
+                         std::vector<DictionaryEntry> gwoyeuEntries = {},
+                         GwoyeuRadicalTable gwoyeuRadicals = {});
 
   const FastCorrectorOptions &options() const { return m_options; }
 
   /// 运行时更新方案与自动直出开关（按需重建或释放辅助方案 Trie，不重新扫描磁盘）。
   void updateOptions(FastCorrectorOptions options);
 
-  /// 设置或替换小鹤鹤形码表与国罗+部首词条，并按当前 `options` 重建对应辅助检索树。
+  /// 设置或替换小鹤鹤形码表、纯国罗词条与音形辅助后缀表，并按当前 `options` 重建对应辅助检索树。
   void setAuxiliarySchemeData(XiaoheEncoder::ShapeMap xiaoheShapes,
-                              std::vector<DictionaryEntry> gwoyeuEntries);
+                              std::vector<DictionaryEntry> gwoyeuEntries,
+                              GwoyeuRadicalTable gwoyeuRadicals = {});
 
   /// 将原始击键文本按策略 A（叠加分隔符零歧义自动直出）规整化为展示文本。
   QString correct(const QString &rawInput) const;
@@ -69,6 +72,7 @@ class FastCorrector {
   FastCorrectorOptions m_options;
   XiaoheEncoder::ShapeMap m_xiaoheShapes;
   std::vector<DictionaryEntry> m_gwoyeuEntries;
+  GwoyeuRadicalTable m_gwoyeuRadicals;
 };
 
 }  // namespace babel::fastpath

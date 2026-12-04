@@ -54,8 +54,9 @@ void deployBundledDictionariesIfNeeded() {
       "LICENSE-rime-frost.txt",
       "NOTICE-rime-frost.txt",
       "schemes/xiaohe_shapes.tsv",
-      "schemes/gwoyeu_radicals_8105.dict.yaml",
-      "schemes/gwoyeu_radicals_top30k.dict.yaml",
+      "schemes/gwoyeu_8105.dict.yaml",
+      "schemes/gwoyeu_top100k.dict.yaml",
+      "schemes/gwoyeu_radicals.tsv",
   };
   int copiedCount = 0;
   bool allCopied = true;
@@ -83,6 +84,8 @@ void deployBundledDictionariesIfNeeded() {
   static constexpr const char *kLegacyNoticeFiles[] = {
       "LICENSE-rime-ice.txt",
       "NOTICE-rime-ice.txt",
+      "schemes/gwoyeu_radicals_8105.dict.yaml",
+      "schemes/gwoyeu_radicals_top30k.dict.yaml",
   };
   for (const char *legacyFile : kLegacyNoticeFiles) {
     std::filesystem::remove(destDir / legacyFile, ec);

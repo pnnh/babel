@@ -19,8 +19,8 @@ Babel 随包分发的拼音、音形与国语罗马字词库数据来源说明�
 1. `schemes/xiaohe_shapes.tsv`（小鹤音形简体 8105 单字 2 位鹤形辅助码，8,139 字）：
    - 鹤形码源数据来源于 `boomker/rime-fast-xhup`（LGPL-3.0），并依白霜 8105 字表筛选子集，
      运行时结合上述全拼前 30,000 高频词动态派生小鹤四码词组（无冗余词汇表文件）。
-2. `schemes/gwoyeu_radicals_8105.dict.yaml`（9,474 条）与 `schemes/gwoyeu_radicals_top30k.dict.yaml`（30,000 条）：
-   - 源自本仓库 `dicts/gwoyeu_radicals/`（基于白霜 `1.0.6` 全量词汇与 `pypinyin` MIT 声调标注），
+2. `schemes/gwoyeu_8105.dict.yaml`（9,474 条）、`schemes/gwoyeu_top100k.dict.yaml`（100,000 条）与 `schemes/gwoyeu_radicals.tsv`（按需部首形码辅助）：
+   - 源自本仓库 `dicts/`（基于白霜 `1.0.6` 全量词汇与 `pypinyin` MIT 声调标注），
      康熙部首义符归属来源于 Unicode `Unihan_IRGSources.txt`（`kRSUnicode`，Unicode License）。
 
 三、版权与履约声明

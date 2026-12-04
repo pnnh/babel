@@ -28,8 +28,8 @@ class DictionaryPaths {
   /// （`conventionalDictionaryDirectory() / "static-bigrams.tsv"`）。
   static std::filesystem::path conventionalStaticBigramsFilePath();
 
-  /// 018-multi-scheme-compact-dict：当前随包分发的精简白霜+多方案词库版本标识。
-  static constexpr const char *kBundledDictionaryVersion = "rime-frost-1.0.6-compact-100k";
+  /// 020-gwoyeu-auxiliary-radical：当前随包分发的精简白霜+国罗音形分离多方案词库版本标识。
+  static constexpr const char *kBundledDictionaryVersion = "rime-frost-1.0.6-gwoyeu-aux-100k";
 
   /// 017-rime-frost-dictionary-upgrade：全量拼音词库 SQLite 索引路径
   /// （`QStandardPaths::AppDataLocation / "dictionary.sqlite3"`）。
@@ -46,11 +46,14 @@ class DictionaryPaths {
   /// 小鹤音形简体 8105 单字 2 位鹤形表路径（`schemes/xiaohe_shapes.tsv`）。
   static std::filesystem::path conventionalXiaoheShapesFilePath();
 
-  /// 国罗+部首 8105 单字码表路径（`schemes/gwoyeu_radicals_8105.dict.yaml`）。
+  /// 纯国罗 8105 单字码表路径（`schemes/gwoyeu_8105.dict.yaml`）。
   static std::filesystem::path conventionalGwoyeu8105FilePath();
 
-  /// 国罗+部首 Top 3 万高频词汇码表路径（`schemes/gwoyeu_radicals_top30k.dict.yaml`）。
+  /// 纯国罗 Top 10 万高频词汇码表路径（`schemes/gwoyeu_top100k.dict.yaml`）。
   static std::filesystem::path conventionalGwoyeuWordsFilePath();
+
+  /// 国罗音形分离按需康熙部首形码表路径（`schemes/gwoyeu_radicals.tsv`）。
+  static std::filesystem::path conventionalGwoyeuRadicalsFilePath();
 };
 
 }  // namespace babel::fastpath

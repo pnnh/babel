@@ -41,11 +41,15 @@ std::filesystem::path DictionaryPaths::conventionalXiaoheShapesFilePath() {
 }
 
 std::filesystem::path DictionaryPaths::conventionalGwoyeu8105FilePath() {
-  return conventionalSchemesDirectory() / "gwoyeu_radicals_8105.dict.yaml";
+  return conventionalSchemesDirectory() / "gwoyeu_8105.dict.yaml";
 }
 
 std::filesystem::path DictionaryPaths::conventionalGwoyeuWordsFilePath() {
-  return conventionalSchemesDirectory() / "gwoyeu_radicals_top30k.dict.yaml";
+  return conventionalSchemesDirectory() / "gwoyeu_top100k.dict.yaml";
+}
+
+std::filesystem::path DictionaryPaths::conventionalGwoyeuRadicalsFilePath() {
+  return conventionalSchemesDirectory() / "gwoyeu_radicals.tsv";
 }
 
 }  // namespace babel::fastpath

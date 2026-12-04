@@ -179,7 +179,7 @@ void SessionController::bootstrapPlatformDefaults() {
 
   m_fastCorrector = std::make_unique<babel::fastpath::FastCorrector>(
       loadProductionDictionaryEntries(), loadProductionCommonEnglishWords(), fastOpts, m_xiaoheShapes,
-      m_gwoyeuEntries);
+      m_gwoyeuEntries, m_gwoyeuRadicals);
   emit inputSchemesChanged();
   m_userLexiconStore = std::make_shared<babel::fastpath::UserLexiconStore>(
       babel::fastpath::DictionaryPaths::conventionalUserLexiconDbPath(),
@@ -373,12 +373,15 @@ void SessionController::ensureAuxiliarySchemeDataLoaded() {
                            std::make_move_iterator(grChars.end()));
     m_gwoyeuEntries.insert(m_gwoyeuEntries.end(), std::make_move_iterator(grWords.begin()),
                            std::make_move_iterator(grWords.end()));
+    m_gwoyeuRadicals = babel::fastpath::GwoyeuRadicalTable::loadFromFile(
+        babel::fastpath::DictionaryPaths::conventionalGwoyeuRadicalsFilePath());
     m_gwoyeuDataLoaded = true;
     loadedAnyNew = true;
-    spdlog::info("SessionController: 已按需加载国罗+部首精简码表 {} 条", m_gwoyeuEntries.size());
+    spdlog::info("SessionController: 已按需加载纯国罗精简码表 {} 条及形码兜底字表 {} 字",
+                 m_gwoyeuEntries.size(), m_gwoyeuRadicals.size());
   }
   if (loadedAnyNew && m_fastCorrector) {
-    m_fastCorrector->setAuxiliarySchemeData(m_xiaoheShapes, m_gwoyeuEntries);
+    m_fastCorrector->setAuxiliarySchemeData(m_xiaoheShapes, m_gwoyeuEntries, m_gwoyeuRadicals);
   }
 }
 

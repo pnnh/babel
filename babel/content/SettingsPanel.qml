@@ -262,7 +262,7 @@ Rectangle {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "国语罗马字 + 康熙部首后缀（8105单字 + Top 3万词）"
+                    text: "国语罗马字 + 形码辅助（8105单字 + Top 10万词）"
                     color: "#cccccc"
                     font.pixelSize: 12
                 }

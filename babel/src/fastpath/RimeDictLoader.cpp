@@ -299,8 +299,9 @@ bool RimeDictLoader::needsBundledDictionarySync(const std::filesystem::path &dic
       "LICENSE-rime-frost.txt",
       "NOTICE-rime-frost.txt",
       "schemes/xiaohe_shapes.tsv",
-      "schemes/gwoyeu_radicals_8105.dict.yaml",
-      "schemes/gwoyeu_radicals_top30k.dict.yaml",
+      "schemes/gwoyeu_8105.dict.yaml",
+      "schemes/gwoyeu_top100k.dict.yaml",
+      "schemes/gwoyeu_radicals.tsv",
   };
   for (const char *relPath : kBundledRequiredFiles) {
     const std::filesystem::path requiredPath = dictDir / relPath;

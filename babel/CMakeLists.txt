@@ -50,8 +50,8 @@ file(GLOB_RECURSE ASSETS_SOURCES
         content/*.jpeg
         content/*.webp)
 
-# 018-multi-scheme-compact-dict：随包分发的精简白霜（1.0.6 Top 10万）拼音词库与
-# `schemes/` 辅助方案（小鹤 8105 鹤形、国罗+部首 8105 与 Top 3万）以及许可声明一并
+# 020-gwoyeu-auxiliary-radical：随包分发的精简白霜（1.0.6 Top 10万）拼音词库与
+# `schemes/` 辅助方案（小鹤 8105 鹤形、纯国罗 8105 与 Top 10万 + 音形分离后缀表）以及许可声明一并
 # 内嵌为 Qt 资源，使用非递归 GLOB 防止根目录与 `schemes/` 子目录重复打包。
 file(GLOB DICTIONARY_SOURCES
         RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -60,8 +60,9 @@ file(GLOB DICTIONARY_SOURCES
         content/dictionaries/NOTICE-rime-frost.txt
         content/dictionaries/common-english-words.txt
         content/dictionaries/schemes/xiaohe_shapes.tsv
-        content/dictionaries/schemes/gwoyeu_radicals_8105.dict.yaml
-        content/dictionaries/schemes/gwoyeu_radicals_top30k.dict.yaml)
+        content/dictionaries/schemes/gwoyeu_8105.dict.yaml
+        content/dictionaries/schemes/gwoyeu_top100k.dict.yaml
+        content/dictionaries/schemes/gwoyeu_radicals.tsv)
 list(APPEND ASSETS_SOURCES ${DICTIONARY_SOURCES})
 
 file(GLOB_RECURSE QUICK_SOURCES

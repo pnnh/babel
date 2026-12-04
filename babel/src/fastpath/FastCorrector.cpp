@@ -35,12 +35,13 @@ constexpr std::size_t kFirstPagePrefixCategoryQuota = 3;
 
 FastCorrector::FastCorrector(std::vector<DictionaryEntry> entries, EnglishWordList commonEnglishWords,
                              FastCorrectorOptions options, XiaoheEncoder::ShapeMap xiaoheShapes,
-                             std::vector<DictionaryEntry> gwoyeuEntries)
+                             std::vector<DictionaryEntry> gwoyeuEntries, GwoyeuRadicalTable gwoyeuRadicals)
     : m_entries(std::move(entries)),
       m_commonEnglishWords(std::move(commonEnglishWords)),
       m_options(options),
       m_xiaoheShapes(std::move(xiaoheShapes)),
-      m_gwoyeuEntries(std::move(gwoyeuEntries)) {
+      m_gwoyeuEntries(std::move(gwoyeuEntries)),
+      m_gwoyeuRadicals(std::move(gwoyeuRadicals)) {
   rebuildActiveTries();
 }
 
@@ -50,9 +51,11 @@ void FastCorrector::updateOptions(FastCorrectorOptions options) {
 }
 
 void FastCorrector::setAuxiliarySchemeData(XiaoheEncoder::ShapeMap xiaoheShapes,
-                                           std::vector<DictionaryEntry> gwoyeuEntries) {
+                                           std::vector<DictionaryEntry> gwoyeuEntries,
+                                           GwoyeuRadicalTable gwoyeuRadicals) {
   m_xiaoheShapes = std::move(xiaoheShapes);
   m_gwoyeuEntries = std::move(gwoyeuEntries);
+  m_gwoyeuRadicals = std::move(gwoyeuRadicals);
   rebuildActiveTries();
 }
 
@@ -167,12 +170,111 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
     tryBuildAndTrack(lowerToken, lowerToken, w, CandidateEntry::Source::ExactEnglish, &exactEntries);
   }
 
-  // 第 2 层：精确国罗+部首
-  bool hasGwoyeuExactHit = false;
+  // 第 2 层：纯国罗精确命中 -> 按需词尾 1–4 位正交形码过滤（020-gwoyeu-auxiliary-radical）
+  bool hasGwoyeuExactOrTailHit = false;
+  bool gwoyeuTailAmbiguous = false;
   if (m_options.enableGwoyeuRadicals) {
-    hasGwoyeuExactHit =
-        appendChineseExactScheme(m_gwoyeuTrie, CandidateEntry::Source::ExactGwoyeuChar,
-                                 CandidateEntry::Source::ExactGwoyeuWord, true);
+    const auto pureHits = m_gwoyeuTrie.queryExactFullPinyin(lowerToken, kTopKCandidates);
+    if (!pureHits.empty()) {
+      hasGwoyeuExactOrTailHit = true;
+      const bool showSuffixHint = !m_gwoyeuRadicals.empty() && pureHits.size() > 1u;
+      std::vector<CandidateEntry> chars;
+      std::vector<CandidateEntry> words;
+      for (const auto &match : pureHits) {
+        if (!match.surfaceForm.empty()) {
+          allChineseExactSurfaces.insert(match.surfaceForm);
+          hasAuxExactHit = true;
+        }
+        std::string displayCode = match.matchedPinyin;
+        if (showSuffixHint) {
+          const std::string suf = m_gwoyeuRadicals.lookupSuffix(match.surfaceForm, lowerToken);
+          if (!suf.empty()) {
+            displayCode += suf;
+          }
+        }
+        const std::string display = displayCode + " " + match.surfaceForm;
+        if (match.isSingleChar) {
+          tryBuildAndTrack(match.surfaceForm, display, match.weight,
+                           CandidateEntry::Source::ExactGwoyeuChar, &chars);
+        } else {
+          tryBuildAndTrack(match.surfaceForm, display, match.weight,
+                           CandidateEntry::Source::ExactGwoyeuWord, &words);
+        }
+      }
+      for (auto &c : chars) {
+        exactEntries.push_back(std::move(c));
+      }
+      for (auto &c : words) {
+        exactEntries.push_back(std::move(c));
+      }
+    } else if (!m_gwoyeuRadicals.empty() && lowerToken.size() >= 2u) {
+      constexpr std::size_t kMaxRadicalSuffixLen = 4u;
+      const std::size_t maxSuffixLen = std::min<std::size_t>(kMaxRadicalSuffixLen, lowerToken.size() - 1u);
+      for (std::size_t suffixLen = 1u; suffixLen <= maxSuffixLen; ++suffixLen) {
+        const std::string_view typedSuffix(lowerToken.data() + (lowerToken.size() - suffixLen), suffixLen);
+        if (!GwoyeuRadicalTable::isRadicalStartChar(typedSuffix.front())) {
+          continue;
+        }
+        const std::string purePrefix = lowerToken.substr(0, lowerToken.size() - suffixLen);
+        const auto baseHits = m_gwoyeuTrie.queryExactFullPinyin(purePrefix, kTopKCandidates);
+        if (baseHits.empty()) {
+          continue;
+        }
+
+        std::vector<CandidateEntry> exactChars;
+        std::vector<CandidateEntry> exactWords;
+        std::vector<CandidateEntry> prefixChars;
+        std::vector<CandidateEntry> prefixWords;
+        std::unordered_set<std::string> exactSurfaces;
+        std::unordered_set<std::string> prefixSurfaces;
+
+        for (const auto &match : baseHits) {
+          if (match.surfaceForm.empty()) {
+            continue;
+          }
+          const std::string fullSuffix = m_gwoyeuRadicals.lookupSuffix(match.surfaceForm, purePrefix);
+          if (fullSuffix.size() < typedSuffix.size() ||
+              fullSuffix.compare(0, typedSuffix.size(), typedSuffix) != 0) {
+            continue;
+          }
+          const std::string display = purePrefix + fullSuffix + " " + match.surfaceForm;
+          if (fullSuffix.size() == typedSuffix.size()) {
+            exactSurfaces.insert(match.surfaceForm);
+            tryBuildAndTrack(match.surfaceForm, display, match.weight,
+                             match.isSingleChar ? CandidateEntry::Source::ExactGwoyeuChar
+                                                : CandidateEntry::Source::ExactGwoyeuWord,
+                             match.isSingleChar ? &exactChars : &exactWords);
+          } else {
+            prefixSurfaces.insert(match.surfaceForm);
+            tryBuildAndTrack(match.surfaceForm, display, match.weight,
+                             match.isSingleChar ? CandidateEntry::Source::ExactGwoyeuChar
+                                                : CandidateEntry::Source::ExactGwoyeuWord,
+                             match.isSingleChar ? &prefixChars : &prefixWords);
+          }
+        }
+
+        if (!exactSurfaces.empty() || !prefixSurfaces.empty()) {
+          hasGwoyeuExactOrTailHit = true;
+          for (auto *vec : {&exactChars, &exactWords, &prefixChars, &prefixWords}) {
+            for (auto &c : *vec) {
+              exactEntries.push_back(std::move(c));
+            }
+          }
+          if (exactSurfaces.size() == 1u) {
+            allChineseExactSurfaces.insert(*exactSurfaces.begin());
+            hasAuxExactHit = true;
+          } else if (exactSurfaces.empty() && prefixSurfaces.size() == 1u) {
+            allChineseExactSurfaces.insert(*prefixSurfaces.begin());
+            hasAuxExactHit = true;
+          } else {
+            allChineseExactSurfaces.insert(exactSurfaces.begin(), exactSurfaces.end());
+            allChineseExactSurfaces.insert(prefixSurfaces.begin(), prefixSurfaces.end());
+            gwoyeuTailAmbiguous = true;
+          }
+          break;
+        }
+      }
+    }
   }
 
   // 第 3 层：精确全拼
@@ -189,24 +291,20 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
                              CandidateEntry::Source::ExactXiaoheWord, true);
   }
 
-  // 4c/4d 动态切分层（019-unspaced-dp-segmentation）：
-  // 静态表未精确命中时，对国罗+部首与全拼执行基于 8105 单字 + 精简词表的 100% 全覆盖 DP 切分；
-  // 小鹤音形严禁免空格多字 DP 切分；全拼 DP 仅作跨方案冲突统计与候选手动选词，绝不置 hasAuxExactHit。
+  // 4c/4d 动态切分层（019 + 020）：
+  // 静态表未精确命中（且未命中词尾形码过滤）时，对纯国罗与全拼执行免空格 DP 切分；
+  // 020 FR-005：纯国罗音节存在同音多解，未登录纯国罗 DP 仅输出 Top 1-3 供手动选词，绝不置 hasAuxExactHit；
+  // 小鹤音形严禁免空格多字 DP 切分。
   std::vector<CandidateEntry> dpEntries;
-  bool dpGwoyeuAmbiguous = false;
-  if (m_options.enableGwoyeuRadicals && !hasGwoyeuExactHit) {
+  if (m_options.enableGwoyeuRadicals && !hasGwoyeuExactOrTailHit) {
     const auto dpGwoyeu = UnspacedDpSegmenter::segment(
         m_gwoyeuTrie, lowerToken, UnspacedDpSegmenter::kMaxGwoyeuInputLength,
         UnspacedDpSegmenter::kDefaultMaxResults);
-    if (!dpGwoyeu.candidates.empty()) {
-      hasAuxExactHit = true;
-      dpGwoyeuAmbiguous = dpGwoyeu.hasMultipleDistinctSurfaces;
-      for (const auto &cand : dpGwoyeu.candidates) {
-        allChineseExactSurfaces.insert(cand.surfaceForm);
-        const std::string display = cand.spacedMatchedCode + " " + cand.surfaceForm;
-        tryBuildAndTrack(cand.surfaceForm, display, cand.effectiveWeight,
-                         CandidateEntry::Source::DpGwoyeuSegment, &dpEntries);
-      }
+    for (const auto &cand : dpGwoyeu.candidates) {
+      allChineseExactSurfaces.insert(cand.surfaceForm);
+      const std::string display = cand.spacedMatchedCode + " " + cand.surfaceForm;
+      tryBuildAndTrack(cand.surfaceForm, display, cand.effectiveWeight,
+                       CandidateEntry::Source::DpGwoyeuSegment, &dpEntries);
     }
   }
   if (m_options.enablePinyin && !hasPinyinExactHit) {
@@ -221,15 +319,11 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
     }
   }
 
-  // 零歧义分隔符自动直出判定（FR-010 / 019 FR-007）：
-  // 1) 调用侧允许直出（非当前编辑词元且已由空白/标点分隔符封闭）
-  // 2) 开启了“无歧义编码自动转写”及至少一种辅助方案（国罗或小鹤）
-  // 3) 不命中高频英文常用词表（即使开启与否均保护常见英文词）
-  // 4) 命中至少 1 条辅助方案精确结果或唯一国罗 DP 结果，且全部开启中文方案中无异字冲突
+  // 零歧义分隔符自动直出判定（FR-010 / 020 FR-004 & Q2=A）：
   if (allowAutoResolve && m_options.autoResolveUnambiguous &&
       (m_options.enableGwoyeuRadicals || m_options.enableXiaohe) &&
       !m_commonEnglishWords.contains(lowerToken) && hasAuxExactHit &&
-      !dpGwoyeuAmbiguous && allChineseExactSurfaces.size() == 1u) {
+      !gwoyeuTailAmbiguous && allChineseExactSurfaces.size() == 1u) {
     cell.autoResolvedSurface = QString::fromStdString(*allChineseExactSurfaces.begin());
   }
 

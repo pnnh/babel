@@ -28,9 +28,12 @@ DEFAULT_OUTPUT_DIR = REPO_ROOT / "babel" / "content" / "dictionaries"
 DICTS_DIR = REPO_ROOT / "dicts"
 
 XIAOHE_SHAPES_SRC = DICTS_DIR / "xiaohe" / "data" / "xiaohe_shapes.tsv"
-GR_8105_SRC = DICTS_DIR / "gwoyeu_radicals" / "gwoyeu_radicals_8105.dict.yaml"
-GR_BASE_SRC = DICTS_DIR / "gwoyeu_radicals" / "gwoyeu_radicals_base.dict.yaml"
-GR_EXT_SRC = DICTS_DIR / "gwoyeu_radicals" / "gwoyeu_radicals_ext.dict.yaml"
+GR_PURE_8105_SRC = DICTS_DIR / "gwoyeu_8105.dict.yaml"
+GR_PURE_BASE_SRC = DICTS_DIR / "gwoyeu_base.dict.yaml"
+GR_PURE_EXT_SRC = DICTS_DIR / "gwoyeu_ext.dict.yaml"
+GR_RAD_8105_SRC = DICTS_DIR / "gwoyeu_radicals" / "gwoyeu_radicals_8105.dict.yaml"
+GR_CHAR_RADICAL_SRC = DICTS_DIR / "gwoyeu_radicals" / "data" / "char_kangxi_radical.tsv"
+GR_214_SUFFIXES_SRC = DICTS_DIR / "gwoyeu_radicals" / "data" / "kangxi_214_suffixes.tsv"
 
 
 def iter_rime_entries(dict_path: Path):
@@ -163,21 +166,49 @@ def export_xiaohe_8105_shapes(frost_dir: Path, schemes_dir: Path) -> int:
     return len(kept_lines)
 
 
-def export_gwoyeu_radicals_subset(schemes_dir: Path, top_words: int, version: str) -> tuple[int, int]:
-    """拷贝国罗+部首 8105 单字全表并导出白霜统一权重 Top N 高频词汇表。"""
-    for p in (GR_8105_SRC, GR_BASE_SRC, GR_EXT_SRC):
+def _load_default_kangxi_suffixes() -> dict[str, str]:
+    """从康熙 214 部首与汉字归属表加载每个汉字的默认 1–3 位形码后缀。"""
+    radical_to_suffix: dict[str, str] = {}
+    with GR_214_SUFFIXES_SRC.open("r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 4 and parts[0] and parts[3]:
+                radical_to_suffix[parts[0]] = parts[3]
+
+    char_to_suffix: dict[str, str] = {}
+    with GR_CHAR_RADICAL_SRC.open("r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[0] and parts[1] in radical_to_suffix:
+                char_to_suffix[parts[0]] = radical_to_suffix[parts[1]]
+    return char_to_suffix
+
+
+def export_gwoyeu_auxiliary_subset(schemes_dir: Path, top_words: int, version: str) -> tuple[int, int, int]:
+    """导出纯国罗 8105 单字表、Top N 纯国罗高频词表及音形分离形码映射 `gwoyeu_radicals.tsv`。"""
+    for p in (GR_PURE_8105_SRC, GR_PURE_BASE_SRC, GR_PURE_EXT_SRC, GR_RAD_8105_SRC, GR_CHAR_RADICAL_SRC, GR_214_SUFFIXES_SRC):
         if not p.is_file():
-            raise FileNotFoundError(f"未找到国罗+部首源文件：{p}（请先同步 dicts/）")
+            raise FileNotFoundError(f"未找到国罗源文件：{p}（请先确认 dicts/ 完整）")
 
     schemes_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(GR_8105_SRC, schemes_dir / "gwoyeu_radicals_8105.dict.yaml")
-    count_8105 = sum(1 for _ in iter_rime_entries(GR_8105_SRC))
+    shutil.copyfile(GR_PURE_8105_SRC, schemes_dir / "gwoyeu_8105.dict.yaml")
+    pure_8105_entries = list(iter_rime_entries(GR_PURE_8105_SRC))
+    count_8105 = len(pure_8105_entries)
 
+    # 1) 合并 gwoyeu_base + gwoyeu_ext（仅保留多字词，按统一 7 亿语料权重降序取 Top N 词）
     best_by_key: dict[tuple[str, str], tuple[str, str, float, str, int]] = {}
     order_seq = 0
-    for src_path in (GR_BASE_SRC, GR_EXT_SRC):
+    for src_path in (GR_PURE_BASE_SRC, GR_PURE_EXT_SRC):
         for surface, code_col, weight_val, weight_str in iter_rime_entries(src_path):
-            key = (surface, code_col)
+            if len(surface) < 2:
+                continue
+            key = (surface, code_col.replace(" ", ""))
             prev = best_by_key.get(key)
             if prev is None or weight_val > prev[2]:
                 best_by_key[key] = (surface, code_col, weight_val, weight_str, order_seq)
@@ -187,38 +218,89 @@ def export_gwoyeu_radicals_subset(schemes_dir: Path, top_words: int, version: st
     top_rows = [(s, c, ws) for (s, c, _w, ws, _seq) in ranked[:top_words]]
 
     write_rime_dict(
-        schemes_dir / "gwoyeu_radicals_top30k.dict.yaml",
-        name="gwoyeu_radicals_top30k",
+        schemes_dir / "gwoyeu_top100k.dict.yaml",
+        name="gwoyeu_top100k",
         version=version,
         comments=[
-            f"源自 dicts/gwoyeu_radicals/ 按白霜 1.0.6 统一 7 亿语料权重取前 {top_words} 高频词汇",
-            "100% 零重码国语罗马字+康熙部首后缀扩展编码，随包与 8105 单字表置于 schemes/ 隔离目录。",
+            f"源自 dicts/gwoyeu_{{base,ext}}.dict.yaml 按白霜 1.0.6 统一 7 亿语料权重取前 {top_words} 高频纯国罗词汇",
+            "音形分离存储：词表仅保留纯国语罗马字音码，按需通过 schemes/gwoyeu_radicals.tsv 末字形码消歧。",
         ],
         rows=top_rows,
     )
-    return count_8105, len(top_rows)
+
+    # 2) 提取精确 (字, 纯国罗读音) -> 形码后缀，并补充全部相关汉字的 '*' 默认部首兜底
+    pure_by_char: dict[str, list[str]] = {}
+    for ch, pure_code, _w, _ws in pure_8105_entries:
+        pure_by_char.setdefault(ch, []).append(pure_code)
+    for ch in pure_by_char:
+        pure_by_char[ch].sort(key=len, reverse=True)
+
+    reading_suffixes: dict[tuple[str, str], str] = {}
+    for ch, full_code, _w, _ws in iter_rime_entries(GR_RAD_8105_SRC):
+        for p in pure_by_char.get(ch, []):
+            if full_code.startswith(p):
+                suf = full_code[len(p):]
+                if suf and (ch, p) not in reading_suffixes:
+                    reading_suffixes[(ch, p)] = suf
+                break
+
+    char_default_suffix = _load_default_kangxi_suffixes()
+    relevant_chars = {ch for ch, _p, _w, _ws in pure_8105_entries}
+    for s, _c, _ws in top_rows:
+        if s:
+            relevant_chars.add(s[-1])
+
+    tsv_lines: list[str] = []
+    # 先写出所有 '*' 默认部首兜底行（含 200 原生唯一字与轻声末字），再写出读音精确后缀
+    for ch in sorted(relevant_chars | set(char_default_suffix.keys())):
+        default_suf = char_default_suffix.get(ch, "")
+        if default_suf:
+            tsv_lines.append(f"{ch}\t*\t{default_suf}")
+    for (ch, reading), suf in sorted(reading_suffixes.items()):
+        tsv_lines.append(f"{ch}\t{reading}\t{suf}")
+
+    radicals_out = schemes_dir / "gwoyeu_radicals.tsv"
+    with radicals_out.open("w", encoding="utf-8") as fh:
+        fh.write("# 国语罗马字音形分离按需康熙部首形码映射表（020-gwoyeu-auxiliary-radical）\n")
+        fh.write("# 格式：汉字<TAB>纯国罗音码(或 * 代表单字默认部首兜底)<TAB>康熙部首/末形消歧后缀\n")
+        for ln in tsv_lines:
+            fh.write(ln + "\n")
+
+    # 3) 移除旧版强绑定部首静态资产，避免随包冗余与双轨冲突
+    for legacy_name in ("gwoyeu_radicals_8105.dict.yaml", "gwoyeu_radicals_top30k.dict.yaml"):
+        legacy_path = schemes_dir / legacy_name
+        if legacy_path.exists():
+            legacy_path.unlink()
+
+    return count_8105, len(top_rows), len(tsv_lines)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="导出 018 特性随包精简词库与多方案资产")
+    parser = argparse.ArgumentParser(description="导出 018/020 随包精简词库与多方案资产")
     parser.add_argument("--frost-dir", type=Path, default=DEFAULT_FROST_DIR, help="全量白霜 cn_dicts 源目录")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="随包词库输出根目录")
     parser.add_argument("--top-words", type=int, default=100000, help="全拼随包词汇上限（默认 100000）")
-    parser.add_argument("--gr-top-words", type=int, default=30000, help="国罗+部首随包词汇上限（默认 30000）")
-    parser.add_argument("--version", default=f"1.0.6-compact-{date.today().isoformat()}", help="输出版本号")
+    parser.add_argument("--gr-top-words", type=int, default=100000, help="纯国罗随包词汇上限（默认 100000）")
+    parser.add_argument("--only-gwoyeu", action="store_true", help="仅导出 schemes/ 下国罗音形分离资产")
+    parser.add_argument("--version", default=f"1.0.6-gwoyeu-aux-{date.today().isoformat()}", help="输出版本号")
     args = parser.parse_args()
 
-    c8105, cbase, cext = export_compact_pinyin(args.frost_dir, args.output_dir, args.top_words, args.version)
     schemes_dir = args.output_dir / "schemes"
-    cxiaohe = export_xiaohe_8105_shapes(args.frost_dir, schemes_dir)
-    cgr8105, cgrwords = export_gwoyeu_radicals_subset(schemes_dir, args.gr_top_words, args.version)
+    if not args.only_gwoyeu:
+        c8105, cbase, cext = export_compact_pinyin(args.frost_dir, args.output_dir, args.top_words, args.version)
+        cxiaohe = export_xiaohe_8105_shapes(args.frost_dir, schemes_dir)
+    else:
+        c8105 = cbase = cext = cxiaohe = 0
+    cgr8105, cgrwords, cgrad = export_gwoyeu_auxiliary_subset(schemes_dir, args.gr_top_words, args.version)
 
     print("随包精简词库导出完成：")
-    print(f"  - 全拼 8105.dict.yaml: {c8105} 条")
-    print(f"  - 全拼 base.dict.yaml + ext.dict.yaml: {cbase} + {cext} = {cbase + cext} 词")
-    print(f"  - schemes/xiaohe_shapes.tsv: {cxiaohe} 字")
-    print(f"  - schemes/gwoyeu_radicals_8105.dict.yaml: {cgr8105} 条")
-    print(f"  - schemes/gwoyeu_radicals_top30k.dict.yaml: {cgrwords} 条")
+    if not args.only_gwoyeu:
+        print(f"  - 全拼 8105.dict.yaml: {c8105} 条")
+        print(f"  - 全拼 base.dict.yaml + ext.dict.yaml: {cbase} + {cext} = {cbase + cext} 词")
+        print(f"  - schemes/xiaohe_shapes.tsv: {cxiaohe} 字")
+    print(f"  - schemes/gwoyeu_8105.dict.yaml: {cgr8105} 条")
+    print(f"  - schemes/gwoyeu_top100k.dict.yaml: {cgrwords} 条")
+    print(f"  - schemes/gwoyeu_radicals.tsv: {cgrad} 条")
 
 
 if __name__ == "__main__":
