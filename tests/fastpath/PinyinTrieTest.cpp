@@ -110,3 +110,42 @@ TEST(PinyinTrieTest, UnknownPrefixReturnsEmptyAndOverreachZeroOnlyReturnsExact) 
   EXPECT_TRUE(*exact);
   EXPECT_EQ(weightOf(trie.queryByFullPinyin("hao", 5, 0), "好的"), -1.0);
 }
+
+TEST(PinyinTrieTest, FindPrefixEdgesEnumeratesSortedBoundedEdgesWithoutCopy) {
+  PinyinTrie trie;
+  EXPECT_TRUE(trie.findPrefixEdges("nihao", 0).empty());
+
+  trie.build({
+      {1, "你", "ni", "n", 100.0},
+      {2, "拟", "ni", "n", 200.0},
+      {3, "泥", "ni", "n", 150.0},
+      {4, "尼", "ni", "n", 50.0},
+      {5, "你好", "nihao", "nh", 300.0},
+      {6, "拟好", "nihao", "nh", 250.0},
+      {7, "你号", "nihao", "nh", 120.0},
+      {8, "逆号", "nihao", "nh", 10.0},
+      {9, "好", "hao", "h", 180.0},
+  });
+
+  EXPECT_TRUE(trie.findPrefixEdges("nihao", 5).empty());
+  EXPECT_TRUE(trie.findPrefixEdges("", 0).empty());
+
+  const auto edges = trie.findPrefixEdges("nihaoya", 0, 2, 2);
+  ASSERT_EQ(edges.size(), 2u);
+
+  EXPECT_EQ(edges[0].endPos, 2u);  // "ni"
+  ASSERT_EQ(edges[0].chars.size(), 2u);
+  EXPECT_EQ(edges[0].chars[0].first, "拟");
+  EXPECT_EQ(edges[0].chars[1].first, "泥");
+  EXPECT_TRUE(edges[0].words.empty());
+
+  EXPECT_EQ(edges[1].endPos, 5u);  // "nihao"
+  EXPECT_TRUE(edges[1].chars.empty());
+  ASSERT_EQ(edges[1].words.size(), 2u);
+  EXPECT_EQ(edges[1].words[0].first, "你好");
+  EXPECT_EQ(edges[1].words[1].first, "拟好");
+
+  // 验证原精确与前缀查询行为不受任何影响
+  ASSERT_EQ(trie.queryExactFullPinyin("ni", 4).size(), 4u);
+  EXPECT_EQ(trie.queryExactFullPinyin("ni", 4).front().surfaceForm, "拟");
+}

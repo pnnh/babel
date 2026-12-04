@@ -38,11 +38,15 @@ TEST(FastCorrectorTest, RemovesBacktickGuidedSyntaxMultiSyllableSplitAbbrevAndPr
   EXPECT_EQ(backtickLattice.cells[1].candidates.front().source, CandidateEntry::Source::Passthrough);
   EXPECT_EQ(backtickLattice.cells[2].originalToken.toStdString(), "wo");
 
-  // 2) 多音节未收录连打 "wojintian" 不再自动切分合成为 "我今天"，视作整词零命中
+  // 2) 019 恢复全拼未登录多音节连打 DP 切分："wojintian" 合成 DpPinyinSegment "wo jintian 我今天"
   const auto joinedLattice = corrector.buildLattice(QStringLiteral("wojintian"), 9);
   ASSERT_EQ(joinedLattice.cells.size(), 1u);
-  EXPECT_TRUE(joinedLattice.cells[0].candidates.empty());
-  EXPECT_TRUE(joinedLattice.cells[0].isZeroHitAlphabetic);
+  ASSERT_FALSE(joinedLattice.cells[0].candidates.empty());
+  EXPECT_FALSE(joinedLattice.cells[0].isZeroHitAlphabetic);
+  EXPECT_EQ(joinedLattice.cells[0].candidates.front().source, CandidateEntry::Source::DpPinyinSegment);
+  EXPECT_EQ(joinedLattice.cells[0].candidates.front().surfaceForm.toStdString(), "我今天");
+  EXPECT_EQ(joinedLattice.cells[0].candidates.front().displayText.toStdString(), "wo jintian 我今天");
+  EXPECT_EQ(joinedLattice.toDisplayText().toStdString(), "wojintian");
 
   // 手动按空格拆分为 "wo jintian" 后，末尾词元 "jintian" 命中精确词组 "今天"
   const auto spacedLattice = corrector.buildLattice(QStringLiteral("wo jintian"), 10);
@@ -315,4 +319,143 @@ TEST(FastCorrectorTest, DelimiterTriggeredAutoResolveRespectsEnglishAndAmbiguity
   opts.autoResolveUnambiguous = false;
   corrector.updateOptions(opts);
   EXPECT_EQ(corrector.correct(QStringLiteral("jey ")).toStdString(), "jey");
+}
+
+TEST(FastCorrectorTest, DpSegmentationOrderingDeduplicationAndXiaoheExclusion) {
+  using babel::fastpath::DictionaryEntry;
+  using babel::fastpath::EnglishWordList;
+  using babel::fastpath::FastCorrector;
+  using babel::fastpath::FastCorrectorOptions;
+  using babel::fastpath::XiaoheEncoder;
+
+  const std::vector<DictionaryEntry> pinyinEntries = {
+      {1, "我", "wo", "w", 6000.0, "wo"},
+      {2, "今天", "jintian", "jt", 4000.0, "jin tian"},
+      {3, "中", "zhong", "z", 5000.0, "zhong"},
+      {4, "吧", "ba", "b", 100.0, "ba"},
+      {5, "那", "na", "n", 100.0, "na"},
+      {6, "错的", "cuode", "cd", 800.0, "cuo de"},
+      {7, "你号", "nihao", "nh", 300.0, "ni hao"},
+  };
+  const std::vector<DictionaryEntry> gwoyeuEntries = {
+      {1, "这", "jey", "j", 900.0, ""},
+      {2, "权", "chyan", "c", 800.0, ""},
+      {3, "我今天", "wojintian", "w", 700.0, ""},
+      {4, "测试", "nihao", "n", 500.0, ""},
+  };
+  const auto enList = EnglishWordList::fromWords({"nihao", "banana", "code"});
+  const auto xiaoheShapes = XiaoheEncoder::parseShapesContent("中\tll\n");
+
+  FastCorrectorOptions opts;
+  opts.enableEnglishCandidates = true;
+  opts.enablePinyin = true;
+  opts.enableXiaohe = true;
+  opts.enableGwoyeuRadicals = true;
+  FastCorrector corrector(pinyinEntries, enList, opts, xiaoheShapes, gwoyeuEntries);
+
+  // 1) "wojintian" 同时命中精确国罗("我今天")与全拼 DP("我今天")：ExactGwoyeu 优先且全局去重不重复产出
+  const auto latWojintian = corrector.buildLattice(QStringLiteral("wojintian"), 9);
+  ASSERT_EQ(latWojintian.cells.size(), 1u);
+  ASSERT_FALSE(latWojintian.cells[0].candidates.empty());
+  EXPECT_EQ(latWojintian.cells[0].candidates[0].source, CandidateEntry::Source::ExactGwoyeuWord);
+  EXPECT_EQ(latWojintian.cells[0].candidates[0].surfaceForm.toStdString(), "我今天");
+  int sameCount = 0;
+  for (const auto &c : latWojintian.cells[0].candidates) {
+    if (c.surfaceForm.toStdString() == "我今天") {
+      ++sameCount;
+    }
+  }
+  EXPECT_EQ(sameCount, 1);
+
+  // 2) "jeychyan" 命中国罗 DP("jey chyan 这权")，且小鹤开启时对 "vsllvsll" 绝不执行免空格 DP
+  const auto latJeychyan = corrector.buildLattice(QStringLiteral("jeychyan"), 8);
+  ASSERT_EQ(latJeychyan.cells.size(), 1u);
+  ASSERT_FALSE(latJeychyan.cells[0].candidates.empty());
+  EXPECT_EQ(latJeychyan.cells[0].candidates[0].source, CandidateEntry::Source::DpGwoyeuSegment);
+  EXPECT_EQ(latJeychyan.cells[0].candidates[0].displayText.toStdString(), "jey chyan 这权");
+
+  const auto latXiaoheLong = corrector.buildLattice(QStringLiteral("vsllvsll"), 8);
+  ASSERT_EQ(latXiaoheLong.cells.size(), 1u);
+  EXPECT_TRUE(latXiaoheLong.cells[0].candidates.empty());
+  EXPECT_TRUE(latXiaoheLong.cells[0].isZeroHitAlphabetic);
+
+  // 3) 关闭全拼与国罗后，两者的 DP 切分均彻底失效（零泄漏）
+  opts.enablePinyin = false;
+  opts.enableGwoyeuRadicals = false;
+  corrector.updateOptions(opts);
+  EXPECT_TRUE(corrector.buildLattice(QStringLiteral("jeychyan"), 8).cells[0].isZeroHitAlphabetic);
+}
+
+TEST(FastCorrectorTest, DpSegmentationProtectsEnglishAndAutoResolvesOnlyUniqueGwoyeuWithBackspaceRevert) {
+  using babel::fastpath::DictionaryEntry;
+  using babel::fastpath::EnglishWordList;
+  using babel::fastpath::FastCorrector;
+  using babel::fastpath::FastCorrectorOptions;
+
+  const std::vector<DictionaryEntry> pinyinEntries = {
+      {1, "巴", "ba", "b", 300.0, "ba"},
+      {2, "那", "na", "n", 300.0, "na"},
+      {3, "我", "wo", "w", 6000.0, "wo"},
+      {4, "今天", "jintian", "jt", 4000.0, "jin tian"},
+      {5, "西", "xi", "x", 500.0, "xi"},
+      {6, "安", "an", "a", 500.0, "an"},
+      {7, "同", "tong", "t", 500.0, "tong"},
+      {8, "另译", "jeychyan", "jc", 50.0, "jeychyan"},
+  };
+  const std::vector<DictionaryEntry> gwoyeuEntries = {
+      {1, "这", "jey", "j", 900.0, ""},
+      {2, "权", "chyan", "c", 800.0, ""},
+      {3, "西", "xi", "x", 500.0, ""},
+      {4, "安", "an", "a", 500.0, ""},
+      {5, "先", "xian", "x", 900.0, ""},
+      {6, "同", "tong", "t", 600.0, ""},
+  };
+  const auto enList = EnglishWordList::fromWords({"banana"});
+
+  FastCorrectorOptions opts;
+  opts.enableEnglishCandidates = true;
+  opts.enablePinyin = false;
+  opts.enableGwoyeuRadicals = true;
+  opts.autoResolveUnambiguous = true;
+  FastCorrector corrector(pinyinEntries, enList, opts, {}, gwoyeuEntries);
+
+  // 1) 编辑态（未按分隔符）及退格回到编辑态均保持原字母，绝不提前篡改
+  const auto editing = corrector.buildLattice(QStringLiteral("jeychyan"), 8);
+  ASSERT_EQ(editing.cells.size(), 1u);
+  EXPECT_TRUE(editing.cells[0].autoResolvedSurface.isEmpty());
+  EXPECT_EQ(editing.toDisplayText().toStdString(), "jeychyan");
+
+  // 2) 敲空格与标点分隔符结束国罗唯一 DP 词元：自动直出 "这权"
+  const auto resolvedSpace = corrector.buildLattice(QStringLiteral("jeychyan "), 9);
+  ASSERT_EQ(resolvedSpace.cells.size(), 1u);
+  EXPECT_EQ(resolvedSpace.cells[0].autoResolvedSurface.toStdString(), "这权");
+  EXPECT_EQ(resolvedSpace.toDisplayText().toStdString(), "这权");
+  EXPECT_EQ(corrector.correct(QStringLiteral("jeychyan,")).toStdString(), "这权,");
+
+  // 3) 模拟按退格删掉分隔符回到编辑态 -> 自动清零并恢复原字母 "jeychyan"
+  const auto afterBackspace = corrector.buildLattice(QStringLiteral("jeychyan"), 8);
+  EXPECT_TRUE(afterBackspace.cells[0].autoResolvedSurface.isEmpty());
+  EXPECT_EQ(afterBackspace.toDisplayText().toStdString(), "jeychyan");
+
+  // 4) 国罗 DP 多路径歧义 ("xiantong ") 不得直出
+  EXPECT_EQ(corrector.correct(QStringLiteral("xiantong ")).toStdString(), "xiantong");
+
+  // 5) 残缺尾片 ("jeychy") 0 概率输出 DP 截断错字
+  const auto partial = corrector.buildLattice(QStringLiteral("jeychy"), 6);
+  for (const auto &c : partial.cells[0].candidates) {
+    EXPECT_NE(c.source, CandidateEntry::Source::DpGwoyeuSegment);
+  }
+
+  // 6) 同时开启全拼且在英文冲突 ("banana") 或跨方案异字冲突 ("jeychyan" 撞全拼 "另译") 下：禁止直出；
+  //    纯全拼唯一 DP ("wojintian ") 也绝不自动直出
+  opts.enablePinyin = true;
+  corrector.updateOptions(opts);
+  const auto bananaLat = corrector.buildLattice(QStringLiteral("banana "), 7);
+  ASSERT_EQ(bananaLat.cells.size(), 1u);
+  EXPECT_EQ(bananaLat.cells[0].candidates[0].source, CandidateEntry::Source::ExactEnglish);
+  EXPECT_TRUE(bananaLat.cells[0].autoResolvedSurface.isEmpty());
+  EXPECT_EQ(bananaLat.toDisplayText().toStdString(), "banana");
+
+  EXPECT_EQ(corrector.correct(QStringLiteral("jeychyan ")).toStdString(), "jeychyan");
+  EXPECT_EQ(corrector.correct(QStringLiteral("wojintian ")).toStdString(), "wojintian");
 }

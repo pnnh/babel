@@ -17,6 +17,8 @@ struct CandidateEntry {
     ExactPinyinWord,    ///< 3b. 精确匹配全拼词组
     ExactXiaoheChar,    ///< 4a. 精确匹配小鹤音形单字
     ExactXiaoheWord,    ///< 4b. 精确匹配小鹤音形词组
+    DpGwoyeuSegment,    ///< 4c. 019：国罗+部首未登录免空格多字 DP 切分合成
+    DpPinyinSegment,    ///< 4d. 019：全拼未登录免空格多字 DP 切分合成（仅手动选词，永不自动直出）
     PrefixEnglish,      ///< 5. 渐进英文前缀
     PrefixGwoyeuChar,   ///< 6a. 渐进国罗+部首单字前缀
     PrefixGwoyeuWord,   ///< 6b. 渐进国罗+部首词组前缀

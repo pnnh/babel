@@ -296,4 +296,41 @@ std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryExactFullPinyin(const std::s
   return queryByFullPinyin(pinyin, maxResults, 0);
 }
 
+std::vector<PinyinTrie::PrefixEdge> PinyinTrie::findPrefixEdges(std::string_view text, std::size_t startPos,
+                                                                std::size_t maxPerEdgeChars,
+                                                                std::size_t maxPerEdgeWords) const {
+  std::vector<PrefixEdge> edges;
+  if (!m_fullRoot || startPos >= text.size() || (maxPerEdgeChars == 0 && maxPerEdgeWords == 0)) {
+    return edges;
+  }
+
+  const TrieNode *node = m_fullRoot.get();
+  for (std::size_t pos = startPos; pos < text.size(); ++pos) {
+    const auto it = node->children.find(text[pos]);
+    if (it == node->children.end()) {
+      break;
+    }
+    node = it->second.get();
+
+    const std::size_t charLimit = std::min(maxPerEdgeChars, node->charCandidates.size());
+    const std::size_t wordLimit = std::min(maxPerEdgeWords, node->wordCandidates.size());
+    if (charLimit == 0 && wordLimit == 0) {
+      continue;
+    }
+
+    PrefixEdge edge;
+    edge.endPos = pos + 1;
+    edge.chars.reserve(charLimit);
+    for (std::size_t i = 0; i < charLimit; ++i) {
+      edge.chars.push_back(node->charCandidates[i]);
+    }
+    edge.words.reserve(wordLimit);
+    for (std::size_t i = 0; i < wordLimit; ++i) {
+      edge.words.push_back(node->wordCandidates[i]);
+    }
+    edges.push_back(std::move(edge));
+  }
+  return edges;
+}
+
 }  // namespace babel::fastpath

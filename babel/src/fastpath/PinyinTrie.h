@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +28,13 @@ class PinyinTrie {
     std::vector<TrieMatch> multiWords;
   };
 
+  /// 零拷贝动态切分单步前缀边（019-unspaced-dp-segmentation）。
+  struct PrefixEdge {
+    std::size_t endPos = 0;
+    std::vector<std::pair<std::string, double>> chars;
+    std::vector<std::pair<std::string, double>> words;
+  };
+
   /// 全拼渐进前缀默认最大溢出深度（候选全拼长度 <= 输入长度 + 6）。
   static constexpr std::size_t kDefaultPrefixOverreach = 6;
 
@@ -46,6 +54,11 @@ class PinyinTrie {
 
   /// 精确全拼匹配（maxOverreach = 0，仅返回全拼长度与查询串完全一致的词条，按词频权重降序排列）。
   std::vector<TrieMatch> queryExactFullPinyin(const std::string &pinyin, std::size_t maxResults = 90) const;
+
+  /// 零拷贝枚举 `text[startPos..]` 从起点出发的所有完整有效前切片（按权重降序截断单字与词组）。
+  std::vector<PrefixEdge> findPrefixEdges(std::string_view text, std::size_t startPos,
+                                          std::size_t maxPerEdgeChars = 3,
+                                          std::size_t maxPerEdgeWords = 3) const;
 
  private:
   struct TrieNode {

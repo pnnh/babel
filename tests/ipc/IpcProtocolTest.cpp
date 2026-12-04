@@ -207,30 +207,30 @@ TEST(IpcProtocolTest, UnixDomainSocketServerZeroHitHintTwoStageEscapeAndNumericE
       makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"}));
   UnixDomainSocketServer server(corrector);
 
-  // 1. 输入未收录连打串 "wojintian"：不再切分合成，策略 A 保留原串且响应包含中性提示 candidateHint
+  // 1. 输入真全库零命中串 "xyzqwert"：策略 A 保留原串且响应包含中性提示 candidateHint
   KeyDownResponsePayload latest;
-  for (const char ch : std::string("wojintian")) {
+  for (const char ch : std::string("xyzqwert")) {
     latest = server.handleKeyDown(0, std::string(1, ch));
   }
   EXPECT_TRUE(latest.consumed);
-  EXPECT_EQ(latest.markedText, "wojintian");
-  EXPECT_EQ(latest.previewText, "wojintian");
+  EXPECT_EQ(latest.markedText, "xyzqwert");
+  EXPECT_EQ(latest.previewText, "xyzqwert");
   EXPECT_TRUE(latest.candidates.empty());
   EXPECT_EQ(latest.candidateHint, "词表暂无匹配项，可继续输入或按空格拆分");
 
   // 零命中状态下按数字 '1' 不误触发选词上屏，作为普通字符进入组合文本（非纯字母后提示隐藏）
   const auto digitWhenZeroHit = server.handleKeyDown(18, "1");
   EXPECT_TRUE(digitWhenZeroHit.consumed);
-  EXPECT_EQ(digitWhenZeroHit.markedText, "wojintian1");
+  EXPECT_EQ(digitWhenZeroHit.markedText, "xyzqwert1");
   EXPECT_TRUE(digitWhenZeroHit.candidateHint.empty());
 
-  // 退格回 "wojintian" 重新显示提示；首次 Esc 收起中性提示，再次 Esc 清空会话
+  // 退格回 "xyzqwert" 重新显示提示；首次 Esc 收起中性提示，再次 Esc 清空会话
   server.handleKeyDown(51, "");
   EXPECT_EQ(server.pollPreview().candidateHint, "词表暂无匹配项，可继续输入或按空格拆分");
   const auto esc1 = server.handleKeyDown(53, "");
   EXPECT_TRUE(esc1.consumed);
   EXPECT_EQ(esc1.action, "UPDATE_PREEDIT");
-  EXPECT_EQ(esc1.markedText, "wojintian");
+  EXPECT_EQ(esc1.markedText, "xyzqwert");
   EXPECT_TRUE(esc1.candidateHint.empty());
 
   const auto esc2 = server.handleKeyDown(53, "");
