@@ -407,11 +407,11 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   EXPECT_EQ(payloadObj.value(QStringLiteral("previewText")).toString().toStdString(), "好");
 }
 
-TEST(IpcProtocolTest, WorkbenchAndFloatingWindowShareSame011NonDestructivePipeline) {
+TEST(IpcProtocolTest, WorkbenchUses011NonDestructivePipeline) {
   babel::session::SessionController controller;
   controller.setFastCorrector(
       std::make_unique<FastCorrector>(makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"})));
-  controller.onHotkeyToggled();
+  controller.setMainWindowVisible(true);
 
   controller.submitKeystrokes(QStringLiteral("`hao"), 4);
   const auto cands = controller.currentCandidates();

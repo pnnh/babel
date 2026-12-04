@@ -1,5 +1,5 @@
-# babel_core：本特性（001-floating-ime-converter）新增的纯 C++ 业务逻辑静态库
-# 按 fastpath/slowpath/hotkey/inject/focus/session 六个子目录划分，见 plan.md Project Structure
+# babel_core：核心纯 C++ 业务逻辑静态库
+# 按 fastpath/slowpath/inject/session/ipc/logging 子目录组织（012 已移除早期浮窗的 focus/hotkey 模块）
 
 file(GLOB_RECURSE BABEL_CORE_SOURCES
         CONFIGURE_DEPENDS
@@ -20,11 +20,6 @@ foreach (src_file ${BABEL_CORE_SOURCES})
         list(APPEND BABEL_CORE_PLATFORM_SOURCES ${src_file})
     endif ()
 endforeach ()
-
-if (APPLE)
-    file(GLOB_RECURSE BABEL_CORE_MM_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.mm)
-    list(APPEND BABEL_CORE_PLATFORM_SOURCES ${BABEL_CORE_MM_SOURCES})
-endif ()
 
 add_library(babel_core STATIC ${BABEL_CORE_PLATFORM_SOURCES})
 
@@ -48,18 +43,4 @@ if (llama_FOUND)
 else ()
     message(WARNING "llama-cpp 未找到：慢流 LlmEngine 将以 modelAvailable=false 降级编译（对应 FR-011）")
     target_compile_definitions(babel_core PUBLIC BABEL_HAVE_LLAMA_CPP=0)
-endif ()
-
-if (APPLE)
-    target_link_libraries(babel_core PUBLIC "-framework ApplicationServices" "-framework Carbon" "-framework AppKit")
-endif ()
-
-if (UNIX AND NOT APPLE)
-    find_package(X11)
-    if (X11_FOUND)
-        target_link_libraries(babel_core PUBLIC ${X11_LIBRARIES} ${X11_Xtst_LIB})
-        target_compile_definitions(babel_core PUBLIC BABEL_HAVE_X11=1)
-    else ()
-        target_compile_definitions(babel_core PUBLIC BABEL_HAVE_X11=0)
-    endif ()
 endif ()

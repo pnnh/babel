@@ -13,17 +13,12 @@
 
 #include "babel/src/fastpath/FastCorrector.h"
 #include "babel/src/inject/ClipboardWriter.h"
-#include "babel/src/inject/PasteInjector.h"
 #include "babel/src/session/SessionController.h"
 #include "babel/src/slowpath/DebounceScheduler.h"
 #include "babel/src/slowpath/LlmEngine.h"
 #include "babel/src/slowpath/ModelPaths.h"
 
 using babel::inject::ClipboardWriter;
-using babel::inject::InjectionAttemptResult;
-using babel::inject::InjectionOutcome;
-using babel::inject::PasteInjector;
-using babel::session::FloatingSessionState;
 using babel::session::SessionController;
 
 namespace {
@@ -78,138 +73,7 @@ class RecordingClipboardWriter : public ClipboardWriter {
   std::vector<std::string> *m_log;
 };
 
-/// 记录调用顺序、返回预设 outcome 的粘贴注入测试替身。
-class RecordingPasteInjector : public PasteInjector {
- public:
-  RecordingPasteInjector(std::vector<std::string> *log, InjectionOutcome outcome) : m_log(log), m_outcome(outcome) {}
-  InjectionAttemptResult attemptPaste(const babel::focus::TargetFocusContext & /*targetFocus*/) override {
-    m_log->push_back("paste");
-    InjectionAttemptResult result;
-    result.outcome = m_outcome;
-    return result;
-  }
-
- private:
-  std::vector<std::string> *m_log;
-  InjectionOutcome m_outcome;
-};
-
-/// 006-paste-fallback-hotkey-feedback（T008 [US1]，contracts/target-focus-
-/// validity-contract.md 测试契约）：仅 override isTargetFocusStillValid()
-/// 恒返回 false 的粘贴注入测试替身；attemptPaste() 保持既有默认实现之上额外
-/// 记录调用次数，用于断言"目标失效时 MUST NOT 调用 attemptPaste()"。
-class TargetFocusAlwaysInvalidPasteInjector : public PasteInjector {
- public:
-  explicit TargetFocusAlwaysInvalidPasteInjector(int *attemptPasteCallCount) : m_attemptPasteCallCount(attemptPasteCallCount) {}
-
-  bool isTargetFocusStillValid(const babel::focus::TargetFocusContext & /*targetFocus*/) const override {
-    return false;
-  }
-
-  InjectionAttemptResult attemptPaste(const babel::focus::TargetFocusContext & /*targetFocus*/) override {
-    ++(*m_attemptPasteCallCount);
-    InjectionAttemptResult result;
-    result.outcome = InjectionOutcome::Succeeded;
-    return result;
-  }
-
- private:
-  int *m_attemptPasteCallCount;
-};
-
-/// 构造一个已"唤起"（非 Hidden）的 SessionController，仅注入
-/// ClipboardWriter/PasteInjector 测试替身；不装配 GlobalHotkey/FastCorrector/
-/// DebounceScheduler/LlmEngine（measurement 聚焦 confirm()/cancel() 本身）。
-std::unique_ptr<SessionController> buildInvokedController(std::vector<std::string> *log, InjectionOutcome outcome) {
-  auto controller = std::make_unique<SessionController>();
-  controller->setClipboardWriter(std::make_unique<RecordingClipboardWriter>(log));
-  controller->setPasteInjector(std::make_unique<RecordingPasteInjector>(log, outcome));
-  controller->onHotkeyToggled();  // Hidden -> Invoked/ModelUnavailable
-  controller->submitKeystrokes(QStringLiteral("草稿"));
-  return controller;
-}
-
 }  // namespace
-
-// T019 [US1]：SessionController.confirm()/cancel() 状态迁移与"剪贴板写入先于
-// 粘贴注入"调用顺序测试（contracts/injection-outcome-contract.md）。
-
-TEST(SessionControllerTest, ConfirmWritesClipboardBeforeAttemptingPaste) {
-  std::vector<std::string> log;
-  auto controller = buildInvokedController(&log, InjectionOutcome::Succeeded);
-  controller->confirm();
-  ASSERT_EQ(log.size(), 2u);
-  EXPECT_EQ(log[0].rfind("clipboard:", 0), 0u);  // 剪贴板写入 MUST 先于粘贴注入
-  EXPECT_EQ(log[1], "paste");
-}
-
-TEST(SessionControllerTest, ConfirmSucceededClosesWithoutManualPasteHint) {
-  std::vector<std::string> log;
-  auto controller = buildInvokedController(&log, InjectionOutcome::Succeeded);
-  controller->confirm();
-  EXPECT_EQ(controller->sessionState(), FloatingSessionState::Hidden);
-  EXPECT_FALSE(controller->manualPasteHintVisible());
-}
-
-TEST(SessionControllerTest, ConfirmNonSucceededShowsUnifiedManualPasteHint) {
-  for (const auto outcome :
-       {InjectionOutcome::UnsupportedEnvironment, InjectionOutcome::PermissionDenied, InjectionOutcome::OtherFailure}) {
-    std::vector<std::string> log;
-    auto controller = buildInvokedController(&log, outcome);
-    controller->confirm();
-    EXPECT_TRUE(controller->manualPasteHintVisible());
-    // 剪贴板写入仍 MUST 已完成（FR-012：即便注入失败，用户仍可手动粘贴）。
-    ASSERT_FALSE(log.empty());
-    EXPECT_EQ(log.front().rfind("clipboard:", 0), 0u);
-  }
-}
-
-TEST(SessionControllerTest, CancelProducesNoClipboardOrPasteAction) {
-  std::vector<std::string> log;
-  auto controller = buildInvokedController(&log, InjectionOutcome::Succeeded);
-  controller->cancel();
-  EXPECT_TRUE(log.empty());
-  EXPECT_EQ(controller->sessionState(), FloatingSessionState::Hidden);
-}
-
-// 006-paste-fallback-hotkey-feedback（T008 [US1]，contracts/target-focus-
-// validity-contract.md 测试契约）：confirm() 在目标窗口已失效时 MUST NOT 调用
-// attemptPaste()，直接复用既有"非 Succeeded"统一降级分支。
-
-TEST(SessionControllerTest, ConfirmSkipsPasteWhenTargetFocusNoLongerValid) {
-  std::vector<std::string> clipboardLog;
-  int attemptPasteCallCount = 0;
-
-  auto controller = std::make_unique<SessionController>();
-  controller->setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&clipboardLog));
-  controller->setPasteInjector(std::make_unique<TargetFocusAlwaysInvalidPasteInjector>(&attemptPasteCallCount));
-  controller->onHotkeyToggled();  // Hidden -> Invoked/ModelUnavailable
-  controller->submitKeystrokes(QStringLiteral("草稿"));
-
-  controller->confirm();
-
-  EXPECT_EQ(attemptPasteCallCount, 0);  // ① attemptPaste() 调用计数为 0
-  EXPECT_TRUE(controller->manualPasteHintVisible());  // ② manualPasteHintVisible() == true
-  // ③ 浮窗状态正常进入 Confirmed，不崩溃（非 Succeeded 分支保持可见以便用户看到提示）。
-  EXPECT_EQ(controller->sessionState(), FloatingSessionState::Confirmed);
-  // 剪贴板写入仍 MUST 已完成（既有 FR-012 行为不变）。
-  ASSERT_FALSE(clipboardLog.empty());
-  EXPECT_EQ(clipboardLog.front().rfind("clipboard:", 0), 0u);
-}
-
-TEST(SessionControllerTest, ConfirmProceedsWithPasteWhenTargetFocusStillValidDefault) {
-  // 使用默认 isTargetFocusStillValid()（恒 true）的既有测试替身模式
-  // （RecordingPasteInjector 未 override 该虚方法），验证行为与 001～005
-  // 现状完全一致（无回归）。
-  std::vector<std::string> log;
-  auto controller = buildInvokedController(&log, InjectionOutcome::Succeeded);
-  controller->confirm();
-  ASSERT_EQ(log.size(), 2u);
-  EXPECT_EQ(log[0].rfind("clipboard:", 0), 0u);
-  EXPECT_EQ(log[1], "paste");  // attemptPaste() 确实被调用
-  EXPECT_EQ(controller->sessionState(), FloatingSessionState::Hidden);
-  EXPECT_FALSE(controller->manualPasteHintVisible());
-}
 
 // T026 [US3]：switchModel()/openSettings()/closeSettings() 行为与
 // modelSwitching/currentModelName/availableModels/recommendedProfiles/
@@ -697,7 +561,7 @@ TEST(SessionControllerTest, LearningTipEnabledWriteUpdatesValueAndEmitsNotifyOnl
   EXPECT_EQ(notifyCount, 2);
 }
 
-TEST(SessionControllerTest, ResetSessionDataClearsLearningTipFieldsAndEmitsNotifySignalsOnEachSessionInvocation) {
+TEST(SessionControllerTest, ResetSessionDataClearsLearningTipFieldsAndEmitsNotifySignalsOnWorkbenchConfirm) {
   SessionController controller;
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
 
@@ -707,14 +571,8 @@ TEST(SessionControllerTest, ResetSessionDataClearsLearningTipFieldsAndEmitsNotif
   QObject::connect(&controller, &SessionController::learningTipVisibleChanged,
                     [&visibleNotifyCount]() { ++visibleNotifyCount; });
 
-  // 调用 onHotkeyToggled()（Hidden -> Invoked，内部触发一次 resetSessionData()）。
-  // 本用例验证的是"每次新会话唤起都会执行清空分支并正确 emit 信号"这一结构性
-  // 正确性，不验证"确实清除了上一会话残留的真实非空内容"——该效果需真实走通
-  // 一次 onSlowPathTriggered() 生成回合才能构造前置状态，受限于
-  // onSlowPathTriggered() 为 private 且仅在生产专用的 bootstrapPlatformDefaults()
-  // 内接线，测试进程无法安全触发，留待 quickstart.md 场景三人工验证
-  // （Polish 阶段 T019）。
-  controller.onHotkeyToggled();
+  controller.submitKeystrokes(QStringLiteral("today"), 5);
+  controller.confirmWorkbench();
 
   EXPECT_GE(textNotifyCount, 1);
   EXPECT_GE(visibleNotifyCount, 1);
@@ -737,11 +595,7 @@ TEST(SessionControllerTest, LearningTipStaysInvisibleAndEmptyWhenModelUnavailabl
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
 
   ASSERT_FALSE(controller.modelAvailable());
-  controller.onHotkeyToggled();
-  // 既有 FR-011 行为无回归：模型不可用时迁移至 ModelUnavailable 状态。
-  EXPECT_EQ(controller.sessionState(), FloatingSessionState::ModelUnavailable);
-  // onSlowPathTriggered() 既有的 !m_modelAvailable 早退路径本就不会触碰这两个
-  // 字段，本用例断言其保持默认初始值（FR-004 语义）。
+  controller.submitKeystrokes(QStringLiteral("today"), 5);
   EXPECT_FALSE(controller.learningTipVisible());
   EXPECT_TRUE(controller.learningTipText().isEmpty());
 }
@@ -787,15 +641,13 @@ TEST(SessionControllerTest, WorkbenchMainWindowVisibilityAndActivationRequestWor
   EXPECT_EQ(visibleNotifyCount, 2);
 }
 
-TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInHiddenWorkbenchState) {
+TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInWorkbenchState) {
   SessionController controller;
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today", "todays"})));
   controller.setMainWindowVisible(true);
-  ASSERT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
 
   controller.submitKeystrokes(QStringLiteral("I `hen"), 6);
-  EXPECT_EQ(controller.sessionState(), FloatingSessionState::Hidden);
   EXPECT_EQ(controller.debugPreviewText().toStdString(), "I `hen");
   EXPECT_EQ(controller.rawInputSlotText().toStdString(), "I很");
 
@@ -906,7 +758,6 @@ TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWitho
 
   std::vector<std::string> log;
   controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
-  controller.setPasteInjector(std::make_unique<RecordingPasteInjector>(&log, InjectionOutcome::Succeeded));
 
   controller.submitKeystrokes(QStringLiteral("`wo today"), 9);
   controller.confirmWorkbench();

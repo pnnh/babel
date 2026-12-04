@@ -1,14 +1,9 @@
 import QtQuick
 import QtQuick.Window
 
-// 统一单进程 QML 根宿主（010-dock-workbench-hybrid-ime）：
-// 使用 QtObject 独立托管两个顶级 Window，避免彼此形成 transientParent 绑定导致浮窗随主窗口位置或显隐受限。
+// 统一单进程 QML 根宿主（012-remove-floating-window）：仅托管主窗口工作台
 QtObject {
     id: appRoot
-
-    property Window floatingWindow: FloatingWindow {
-        id: floatingWindow
-    }
 
     property Window mainWindow: Window {
         id: mainWindow

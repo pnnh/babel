@@ -1,12 +1,8 @@
 #include "babel/src/session/SessionController.h"
 
-#include <QApplication>
-#include <QIcon>
 #include <QMetaObject>
 #include <QPointer>
 #include <QStringList>
-#include <QStyle>
-#include <QSystemTrayIcon>
 #include <QTimer>
 #include <QVariantMap>
 #include <spdlog/spdlog.h>
@@ -25,9 +21,7 @@
 #include "babel/src/fastpath/EnglishWordList.h"
 #include "babel/src/fastpath/FastCorrector.h"
 #include "babel/src/fastpath/RimeDictLoader.h"
-#include "babel/src/hotkey/GlobalHotkey.h"
 #include "babel/src/inject/ClipboardWriter.h"
-#include "babel/src/inject/PasteInjector.h"
 #include "babel/src/slowpath/DebounceScheduler.h"
 #include "babel/src/slowpath/LlmEngine.h"
 #include "babel/src/slowpath/ModelCatalog.h"
@@ -41,11 +35,7 @@ SessionController::SessionController(QObject *parent) : QObject(parent) {
   connect(m_pollTimer, &QTimer::timeout, this, &SessionController::pollSlowPath);
 }
 
-SessionController::~SessionController() {
-  if (m_globalHotkey) {
-    m_globalHotkey->unregisterHotkey();
-  }
-}
+SessionController::~SessionController() = default;
 
 namespace {
 
@@ -210,47 +200,6 @@ void SessionController::bootstrapPlatformDefaults() {
       defaultDebounceWindow, [this](const QString &snapshot) { onSlowPathTriggered(snapshot); });
 
   m_clipboardWriter = std::make_unique<babel::inject::ClipboardWriter>();
-  m_pasteInjector = babel::inject::createPlatformPasteInjector();
-
-  m_globalHotkey = babel::hotkey::createPlatformGlobalHotkey();
-  if (m_globalHotkey) {
-    const bool hotkeyRegistered =
-        m_globalHotkey->registerHotkey(babel::hotkey::HotkeyBinding::defaultBinding(), [this]() {
-          // 热键回调运行在平台事件线程上，跨线程安全地切回 Qt 主线程再处理状态变更。
-          QMetaObject::invokeMethod(this, "onHotkeyToggled", Qt::QueuedConnection);
-        });
-    // 契约（global-hotkey-contract.md）MUST NOT 发明用户可见的冲突提示，
-    // 此处仅记录内部诊断日志，便于排查"热键无响应"问题（如与系统/其他应用已占用的组合键冲突）。
-    if (hotkeyRegistered) {
-      spdlog::info("全局热键注册成功（默认组合键）");
-    } else {
-      spdlog::warn("全局热键注册失败：可能与系统或其他应用已占用的快捷键冲突，浮窗将无法通过热键唤起");
-    }
-
-    // 006-paste-fallback-hotkey-feedback（T010 [US2]，FR-005/FR-006/FR-008，
-    // contracts/hotkey-notice-contract.md，research.md §2）：紧邻既有
-    // hotkeyRegistered 判断分支之后新增托盘图标创建 + 条件通知逻辑。
-    if (QSystemTrayIcon::isSystemTrayAvailable()) {
-      m_trayIcon = std::make_unique<QSystemTrayIcon>();
-      m_trayIcon->setIcon(qApp->style()->standardIcon(QStyle::SP_ComputerIcon));
-      m_trayIcon->setToolTip(QStringLiteral("Babel"));
-      m_trayIcon->show();  // 常驻，不随通知消失而隐藏（用户显式决策，research.md §2）。
-
-      if (!hotkeyRegistered && !m_hotkeyFailureNoticeShown) {
-        m_trayIcon->showMessage(/*title=*/QStringLiteral("Babel"),
-                                 /*msg=*/QStringLiteral("全局热键当前不可用，可能与其他应用的快捷键冲突"),
-                                 QSystemTrayIcon::Warning);
-        m_hotkeyFailureNoticeShown = true;
-      }
-    } else {
-      // 可用性兜底（research.md §2）：返回 false 时 MUST NOT 创建图标、MUST NOT
-      // 调用 showMessage()，仅保留既有诊断日志（不崩溃、不抛异常）。
-      spdlog::warn("当前桌面环境未提供系统托盘支持，跳过托盘图标与热键失败通知创建");
-    }
-  } else {
-    spdlog::warn("当前平台未提供全局热键实现，浮窗将无法通过热键唤起");
-  }
-
   m_pollTimer->start();
 }
 
@@ -280,17 +229,6 @@ void SessionController::setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine>
 
 void SessionController::setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer) {
   m_clipboardWriter = std::move(writer);
-}
-
-void SessionController::setPasteInjector(std::unique_ptr<babel::inject::PasteInjector> injector) {
-  m_pasteInjector = std::move(injector);
-}
-
-void SessionController::setGlobalHotkey(std::unique_ptr<babel::hotkey::GlobalHotkey> hotkey) {
-  if (m_globalHotkey) {
-    m_globalHotkey->unregisterHotkey();
-  }
-  m_globalHotkey = std::move(hotkey);
 }
 
 QString SessionController::currentModelName() const {
@@ -619,13 +557,10 @@ QString SessionController::outputPreviewState() const {
   return QStringLiteral("Idle");
 }
 
-void SessionController::setState(FloatingSessionState next) { m_state = next; }
-
 void SessionController::resetSessionData() {
   m_rawDraft = RawDraftText{};
   m_normalizedCandidate = NormalizedCandidateText{};
   m_outputPreview = StandardOutputPreview{};
-  m_manualPasteHintVisible = false;
   // 005-learning-tip-generation（T010，research.md §2，data-model.md 三.3）：
   // 清空学习提示字段，避免跨会话残留上一次会话的英文建议内容。
   m_learningTipText = QString();
@@ -645,20 +580,6 @@ void SessionController::resetSessionData() {
   emit outputPreviewStateChanged();
   emit learningTipTextChanged();
   emit learningTipVisibleChanged();
-  emit manualPasteHintVisibleChanged();
-}
-
-void SessionController::onHotkeyToggled() {
-  // 诊断日志：确认热键按下事件确实从平台层传递到此处（排查"注册成功但无响应"问题）。
-  spdlog::info("收到全局热键触发回调，当前会话状态 = {}", static_cast<int>(m_state));
-  if (m_state == FloatingSessionState::Hidden) {
-    m_targetFocus = babel::focus::captureCurrentFocus();
-    resetSessionData();
-    setState(m_modelAvailable ? FloatingSessionState::Invoked : FloatingSessionState::ModelUnavailable);
-    emit sessionInvoked();
-  } else {
-    cancel();
-  }
 }
 
 void SessionController::alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice) {
@@ -781,10 +702,6 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
       spdlog::debug("[Lattice] pos={} token={} candidates=[{}]", cell.tokenIndex,
                     cell.originalToken.toStdString(), parts.join(QStringLiteral(", ")).toStdString());
     }
-  }
-
-  if (m_state == FloatingSessionState::Invoked) {
-    setState(FloatingSessionState::Editing);
   }
 
   refreshNormalizedAndSlowPath();
@@ -1043,53 +960,6 @@ void SessionController::onSlowPathTriggered(const QString &inputSnapshot) {
         },
         Qt::QueuedConnection);
   }).detach();
-}
-
-void SessionController::confirm() {
-  if (m_state == FloatingSessionState::Hidden) {
-    return;
-  }
-  if (m_clipboardWriter) {
-    m_clipboardWriter->write(m_outputPreview.content);
-  }
-
-  // 006-paste-fallback-hotkey-feedback（FR-001，contracts/target-focus-
-  // validity-contract.md，data-model.md 三.1）：在调用 attemptPaste() 之前先
-  // 判断目标窗口是否仍是系统当前焦点；已失效时 MUST NOT 仍尝试模拟粘贴
-  // （FR-004 风险防范），直接复用既有"非 Succeeded"统一降级分支（不新增
-  // InjectionOutcome 枚举取值）。
-  const bool targetStillValid = !m_pasteInjector || m_pasteInjector->isTargetFocusStillValid(m_targetFocus);
-
-  babel::inject::InjectionOutcome outcome = babel::inject::InjectionOutcome::OtherFailure;
-  if (targetStillValid && m_pasteInjector) {
-    outcome = m_pasteInjector->attemptPaste(m_targetFocus).outcome;
-  }
-
-  if (outcome == babel::inject::InjectionOutcome::Succeeded) {
-    // 成功路径：浮窗正常关闭，不展示额外提示（contracts/injection-outcome-contract.md）。
-    m_manualPasteHintVisible = false;
-    emit manualPasteHintVisibleChanged();
-    setState(FloatingSessionState::Confirmed);
-    emit sessionClosed(CloseReason::Confirmed);
-    setState(FloatingSessionState::Hidden);
-  } else {
-    // 非 Succeeded（UnsupportedEnvironment/PermissionDenied/OtherFailure）：
-    // MUST 统一展示"已复制到剪贴板，请手动粘贴"，不区分具体 outcome（FR-009/FR-012）。
-    // 浮窗保持可见以便用户看到提示，由用户按 Esc/再次触发热键（cancel()）关闭。
-    m_manualPasteHintVisible = true;
-    emit manualPasteHintVisibleChanged();
-    setState(FloatingSessionState::Confirmed);
-  }
-}
-
-void SessionController::cancel() {
-  if (m_state == FloatingSessionState::Hidden) {
-    return;
-  }
-  setState(FloatingSessionState::Cancelled);
-  emit sessionClosed(CloseReason::Cancelled);
-  resetSessionData();
-  setState(FloatingSessionState::Hidden);
 }
 
 namespace {

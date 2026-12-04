@@ -111,8 +111,8 @@ void deployBundledCommonEnglishWordsIfNeeded() {
   spdlog::info("main: 已将随包高频英文常用词表首次部署到约定目录 {}", destPath.string());
 }
 
-/// 监听应用激活事件（点击 macOS Dock 图标）：仅当非全局热键浮窗独占阶段且已度过启动初期，
-/// 才唤醒并前置主窗口工作台，避免 `--daemon` 冷启动瞬间被系统激活事件误弹出窗口。
+/// 监听应用激活事件（点击 macOS Dock 图标）：度过 `--daemon` 启动宽限期后，
+/// 唤醒并前置主窗口工作台，避免 `--daemon` 冷启动瞬间被系统激活事件误弹出窗口。
 class ApplicationActivateFilter : public QObject {
  public:
   ApplicationActivateFilter(babel::session::SessionController *controller, bool startedAsDaemon,
@@ -122,15 +122,14 @@ class ApplicationActivateFilter : public QObject {
         m_startedAsDaemon(startedAsDaemon),
         m_startedAt(std::chrono::steady_clock::now()) {}
 
-  /// 检查宽限期与浮窗状态，满足条件时唤醒主窗口工作台
+  /// 检查宽限期，满足条件时唤醒主窗口工作台
   void tryActivateMainWindow() {
     if (!m_controller) {
       return;
     }
     const auto elapsed = std::chrono::steady_clock::now() - m_startedAt;
     const bool pastDaemonGrace = !m_startedAsDaemon || elapsed > std::chrono::milliseconds(600);
-    if (pastDaemonGrace &&
-        m_controller->sessionState() == babel::session::FloatingSessionState::Hidden) {
+    if (pastDaemonGrace) {
       m_controller->requestShowMainWindow();
     }
   }
