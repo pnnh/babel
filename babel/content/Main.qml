@@ -62,7 +62,7 @@ QtObject {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Enter 确认 · ` 引导拼音 · 1–9 选词 · -/= 翻页 · Esc 收起"
+                            text: "Enter 确认 · 空格分词 · 1–9 选词 · -/= 翻页 · Esc 收起"
                             color: "#8e94a0"
                             font.pixelSize: 11
                         }
@@ -82,7 +82,7 @@ QtObject {
                             anchors.top: parent.top
                             anchors.margins: 10
                             visible: workbenchInput.text.length === 0
-                            text: "试试输入：I today `bu `za `xiang `chi `fan（1–9 选词，-/= 翻页，Enter 确认）"
+                            text: "试试输入：I today bu za xiang chi fan（1–9 选词，-/= 翻页，Enter 确认）"
                             color: "#666b75"
                             font.pixelSize: 13
                         }
@@ -136,7 +136,7 @@ QtObject {
                                 SessionController.submitKeystrokes(text, cursorPosition)
                             }
                             onCursorPositionChanged: {
-                                if (!updatingFromController && mainWindow.visible && !floatingWindow.visible) {
+                                if (!updatingFromController && mainWindow.visible) {
                                     SessionController.submitKeystrokes(text, cursorPosition)
                                 }
                             }
@@ -186,7 +186,9 @@ QtObject {
                     Rectangle {
                         width: parent.width
                         color: "#1f232b"
-                        border.color: SessionController.currentCandidates.length > 0 ? "#4a90e2" : "#343740"
+                        border.color: SessionController.currentCandidates.length > 0
+                                      ? "#4a90e2"
+                                      : (SessionController.candidateHintText.length > 0 ? "#5a6375" : "#343740")
                         border.width: 1
                         radius: 6
                         implicitHeight: Math.max(36, (SessionController.currentCandidates.length > 0
@@ -254,10 +256,12 @@ QtObject {
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
                             visible: SessionController.currentCandidates.length === 0
-                            color: "#6b7280"
+                            color: SessionController.candidateHintText.length > 0 ? "#c5cdd9" : "#6b7280"
                             font.pixelSize: 12
                             elide: Text.ElideRight
-                            text: "候选栏：输入英文触发拼写补全，或以 ` 引导精确拼音（1–9 选词 · -/= 翻页 · Esc 收起）"
+                            text: SessionController.candidateHintText.length > 0
+                                  ? SessionController.candidateHintText
+                                  : "候选栏：输入字母实时提示英文与拼音候选（1–9 选词 · -/= 翻页 · Esc 收起）"
                         }
 
                         Flow {

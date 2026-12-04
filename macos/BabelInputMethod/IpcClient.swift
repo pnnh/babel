@@ -13,6 +13,7 @@ public struct KeyDownResult: Sendable {
     public let previewText: String
     public let previewState: String
     public let learningTip: String
+    public let candidateHint: String
 }
 
 /// Unix Domain Socket 低延迟 IPC 客户端
@@ -242,6 +243,7 @@ public final class IpcClient {
         let previewText = (payloadObj["previewText"] as? String) ?? ""
         let previewState = (payloadObj["previewState"] as? String) ?? ""
         let learningTip = (payloadObj["learningTip"] as? String) ?? ""
+        let candidateHint = (payloadObj["candidateHint"] as? String) ?? ""
 
         return KeyDownResult(
             consumed: consumed,
@@ -253,7 +255,8 @@ public final class IpcClient {
             totalPages: totalPages,
             previewText: previewText,
             previewState: previewState,
-            learningTip: learningTip
+            learningTip: learningTip,
+            candidateHint: candidateHint
         )
     }
 }

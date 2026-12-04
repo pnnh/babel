@@ -1,28 +1,71 @@
 #include "babel/src/fastpath/PinyinTrie.h"
 
 #include <algorithm>
-#include <limits>
+#include <queue>
 
 namespace babel::fastpath {
 
 namespace {
-/// bugfix: english-word-pinyin-misdetection 候选方向 2 —— 全拼前缀查询允许的最大
-/// "溢出深度"（命中词条全拼长度 - 查询串长度）。assessment.md 确认 `want`
-/// （4 字母）前缀命中 "万台"（全拼 "wantai"，6 字母，溢出 2）是报告现象的实际成
-/// 因；设为 1 可过滤掉该类"查询串恰为更长词条前缀"的碰撞，同时仍保留"查询串
-/// 与词条全拼仅差 1 个尾随字符"这一相对宽松场景的完成式建议（如用户习惯性少打
-/// 最后一个音节字母的场景），具体数值已用 `FastCorrectorTest.cpp`/
-/// `FastCorrectorRealDictionaryPerformanceTest.cpp` 正例回归验证不影响既有召回。
-/// 简拼前缀查询允许的最大溢出深度：设为 1 可避免单字母查询（如 'n'/'w'）遍历数十万节点的整棵多字词子树
-constexpr std::size_t kMaxAbbrevPrefixOverreach = 1;
+
+/// 统计 UTF-8 字符串中的 Unicode 码点个数（用于准确区分单字与词组，兼容扩展区 4 字节汉字）。
+std::size_t countUtf8CodePoints(const std::string &utf8) {
+  std::size_t count = 0;
+  for (const unsigned char ch : utf8) {
+    if ((ch & 0xC0) != 0x80) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+struct HeapComparator {
+  bool operator()(const PinyinTrie::TrieMatch &a, const PinyinTrie::TrieMatch &b) const {
+    return a.weight > b.weight;  // 最小堆：堆顶为当前 Top-K 中权重最小者
+  }
+};
+
+using MatchMinHeap =
+    std::priority_queue<PinyinTrie::TrieMatch, std::vector<PinyinTrie::TrieMatch>, HeapComparator>;
+
+void pushTopK(MatchMinHeap &heap, std::size_t maxResults, PinyinTrie::TrieMatch candidate) {
+  if (maxResults == 0) {
+    return;
+  }
+  if (heap.size() < maxResults) {
+    heap.push(std::move(candidate));
+  } else if (candidate.weight > heap.top().weight) {
+    heap.pop();
+    heap.push(std::move(candidate));
+  }
+}
+
+std::vector<PinyinTrie::TrieMatch> drainHeapDescending(MatchMinHeap &heap) {
+  std::vector<PinyinTrie::TrieMatch> out;
+  out.reserve(heap.size());
+  while (!heap.empty()) {
+    out.push_back(heap.top());
+    heap.pop();
+  }
+  std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+    if (a.weight != b.weight) {
+      return a.weight > b.weight;
+    }
+    if (a.matchedPinyin.size() != b.matchedPinyin.size()) {
+      return a.matchedPinyin.size() < b.matchedPinyin.size();
+    }
+    return a.surfaceForm < b.surfaceForm;
+  });
+  return out;
+}
+
 }  // namespace
 
-PinyinTrie::PinyinTrie() : m_fullRoot(std::make_unique<TrieNode>()), m_abbrevRoot(std::make_unique<TrieNode>()) {}
+PinyinTrie::PinyinTrie() : m_fullRoot(std::make_unique<TrieNode>()) {}
 
 PinyinTrie::~PinyinTrie() = default;
 
 void PinyinTrie::insert(TrieNode *root, const std::string &key, const std::string &surfaceForm, double weight) {
-  if (key.empty()) {
+  if (key.empty() || surfaceForm.empty()) {
     return;
   }
   TrieNode *node = root;
@@ -33,114 +76,224 @@ void PinyinTrie::insert(TrieNode *root, const std::string &key, const std::strin
     }
     node = child.get();
   }
-  node->candidates.emplace_back(surfaceForm, weight);
+  if (countUtf8CodePoints(surfaceForm) <= 1) {
+    node->charCandidates.emplace_back(surfaceForm, weight);
+  } else {
+    node->wordCandidates.emplace_back(surfaceForm, weight);
+  }
 }
 
-void PinyinTrie::sortNodeCandidates(TrieNode *node) {
+void PinyinTrie::finalizeNode(TrieNode *node) {
   if (!node) {
     return;
   }
-  if (node->candidates.size() > 1) {
-    std::sort(node->candidates.begin(), node->candidates.end(),
-              [](const auto &a, const auto &b) { return a.second > b.second; });
-  }
+  const auto sortDesc = [](std::vector<std::pair<std::string, double>> &vec) {
+    if (vec.size() > 1) {
+      std::sort(vec.begin(), vec.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+    }
+  };
+  sortDesc(node->charCandidates);
+  sortDesc(node->wordCandidates);
+
+  node->maxCharSubtreeWeight = node->charCandidates.empty() ? -1.0 : node->charCandidates.front().second;
+  node->maxWordSubtreeWeight = node->wordCandidates.empty() ? -1.0 : node->wordCandidates.front().second;
+
   for (auto &[ch, child] : node->children) {
-    sortNodeCandidates(child.get());
+    finalizeNode(child.get());
+    node->maxCharSubtreeWeight = std::max(node->maxCharSubtreeWeight, child->maxCharSubtreeWeight);
+    node->maxWordSubtreeWeight = std::max(node->maxWordSubtreeWeight, child->maxWordSubtreeWeight);
   }
+  node->maxTotalSubtreeWeight = std::max(node->maxCharSubtreeWeight, node->maxWordSubtreeWeight);
 }
 
 void PinyinTrie::build(const std::vector<DictionaryEntry> &entries) {
   m_fullRoot = std::make_unique<TrieNode>();
-  m_abbrevRoot = std::make_unique<TrieNode>();
   for (const auto &entry : entries) {
     if (!entry.pinyinFull.empty()) {
       insert(m_fullRoot.get(), entry.pinyinFull, entry.surfaceForm, entry.frequencyWeight);
     }
-    if (!entry.pinyinAbbrev.empty()) {
-      insert(m_abbrevRoot.get(), entry.pinyinAbbrev, entry.surfaceForm, entry.frequencyWeight);
-    }
   }
-  // 预排序每个节点候选，使精确查询达到 O(maxResults) 零全量排序开销
-  sortNodeCandidates(m_fullRoot.get());
-  sortNodeCandidates(m_abbrevRoot.get());
+  finalizeNode(m_fullRoot.get());
 }
 
-/// 深度优先收集某子树下的候选词，`depthBelowPrefix` 为当前节点相对"查询串匹配
-/// 完成时所在节点"的下探深度（0 表示恰好在该节点上精确命中，即
-/// `exactLengthMatch=true`）。`maxOverreach` 为允许的最大下探深度；由于各节点已预先
-/// 按词频降序排列，单节点最多采集前 `maxResultsPerNode` 条即可保证全局 Top-K 无损。
-void PinyinTrie::collectCandidates(const TrieNode *node, std::size_t depthBelowPrefix, std::size_t maxOverreach,
-                                   std::size_t maxResultsPerNode, std::vector<TrieMatch> *out) {
-  if (depthBelowPrefix <= maxOverreach) {
-    const std::size_t limit = std::min(maxResultsPerNode, node->candidates.size());
-    for (std::size_t i = 0; i < limit; ++i) {
-      const auto &[surfaceForm, weight] = node->candidates[i];
-      out->push_back(TrieMatch{surfaceForm, weight, depthBelowPrefix == 0});
-    }
+const PinyinTrie::TrieNode *PinyinTrie::findNode(const std::string &prefix) const {
+  if (!m_fullRoot) {
+    return nullptr;
   }
-  if (depthBelowPrefix >= maxOverreach) {
-    return;
-  }
-  for (const auto &[ch, child] : node->children) {
-    collectCandidates(child.get(), depthBelowPrefix + 1, maxOverreach, maxResultsPerNode, out);
-  }
-}
-
-std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryPrefix(const TrieNode *root, const std::string &prefix,
-                                                             std::size_t maxResults, std::size_t maxOverreach) {
-  if (maxResults == 0) {
-    return {};
-  }
-  const TrieNode *node = root;
+  const TrieNode *node = m_fullRoot.get();
   for (const char ch : prefix) {
     const auto it = node->children.find(ch);
     if (it == node->children.end()) {
-      return {};
+      return nullptr;
     }
     node = it->second.get();
   }
-
-  // maxOverreach == 0 且节点已预排序：直接切片返回，无需子树遍历或重排序
-  if (maxOverreach == 0) {
-    const std::size_t limit = std::min(maxResults, node->candidates.size());
-    std::vector<TrieMatch> direct;
-    direct.reserve(limit);
-    for (std::size_t i = 0; i < limit; ++i) {
-      const auto &[surfaceForm, weight] = node->candidates[i];
-      direct.push_back(TrieMatch{surfaceForm, weight, true});
-    }
-    return direct;
-  }
-
-  std::vector<TrieMatch> gathered;
-  collectCandidates(node, 0, maxOverreach, maxResults, &gathered);
-  std::sort(gathered.begin(), gathered.end(),
-            [](const TrieMatch &a, const TrieMatch &b) { return a.weight > b.weight; });
-  if (gathered.size() > maxResults) {
-    gathered.resize(maxResults);
-  }
-  return gathered;
+  return node;
 }
 
-std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByFullPinyin(const std::string &pinyin,
-                                                                  std::size_t maxResults,
+std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByFullPinyin(const std::string &pinyin, std::size_t maxResults,
                                                                   std::size_t maxOverreach) const {
-  return queryPrefix(m_fullRoot.get(), pinyin, maxResults, maxOverreach);
+  if (maxResults == 0) {
+    return {};
+  }
+  const TrieNode *rootNode = findNode(pinyin);
+  if (!rootNode) {
+    return {};
+  }
+
+  if (maxOverreach == 0) {
+    std::vector<TrieMatch> exact;
+    exact.reserve(std::min(maxResults, rootNode->charCandidates.size() + rootNode->wordCandidates.size()));
+    std::size_t ci = 0;
+    std::size_t wi = 0;
+    while (exact.size() < maxResults &&
+           (ci < rootNode->charCandidates.size() || wi < rootNode->wordCandidates.size())) {
+      const bool takeChar = (wi >= rootNode->wordCandidates.size()) ||
+                            (ci < rootNode->charCandidates.size() &&
+                             rootNode->charCandidates[ci].second >= rootNode->wordCandidates[wi].second);
+      if (takeChar) {
+        exact.push_back(TrieMatch{rootNode->charCandidates[ci].first, pinyin,
+                                  rootNode->charCandidates[ci].second, true, true});
+        ++ci;
+      } else {
+        exact.push_back(TrieMatch{rootNode->wordCandidates[wi].first, pinyin,
+                                  rootNode->wordCandidates[wi].second, true, false});
+        ++wi;
+      }
+    }
+    return exact;
+  }
+
+  MatchMinHeap heap;
+  std::string currentKey = pinyin;
+
+  auto dfs = [&](auto &self, const TrieNode *node, std::size_t depth) -> void {
+    if (!node || depth > maxOverreach) {
+      return;
+    }
+    if (heap.size() >= maxResults && node->maxTotalSubtreeWeight <= heap.top().weight) {
+      return;
+    }
+    const bool isExact = (depth == 0);
+    for (const auto &[surface, weight] : node->charCandidates) {
+      if (heap.size() >= maxResults && weight <= heap.top().weight) {
+        break;
+      }
+      pushTopK(heap, maxResults, TrieMatch{surface, currentKey, weight, isExact, true});
+    }
+    for (const auto &[surface, weight] : node->wordCandidates) {
+      if (heap.size() >= maxResults && weight <= heap.top().weight) {
+        break;
+      }
+      pushTopK(heap, maxResults, TrieMatch{surface, currentKey, weight, isExact, false});
+    }
+    if (depth >= maxOverreach || node->children.empty()) {
+      return;
+    }
+    std::vector<std::pair<char, const TrieNode *>> orderedChildren;
+    orderedChildren.reserve(node->children.size());
+    for (const auto &[ch, child] : node->children) {
+      orderedChildren.emplace_back(ch, child.get());
+    }
+    std::sort(orderedChildren.begin(), orderedChildren.end(),
+              [](const auto &a, const auto &b) {
+                return a.second->maxTotalSubtreeWeight > b.second->maxTotalSubtreeWeight;
+              });
+    for (const auto &[ch, child] : orderedChildren) {
+      if (heap.size() >= maxResults && child->maxTotalSubtreeWeight <= heap.top().weight) {
+        break;
+      }
+      currentKey.push_back(ch);
+      self(self, child, depth + 1);
+      currentKey.pop_back();
+    }
+  };
+
+  dfs(dfs, rootNode, 0);
+  return drainHeapDescending(heap);
 }
 
-std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryByAbbrev(const std::string &abbrev,
-                                                              std::size_t maxResults) const {
-  return queryPrefix(m_abbrevRoot.get(), abbrev, maxResults, kMaxAbbrevPrefixOverreach);
+PinyinTrie::PrefixSplitResult PinyinTrie::queryPrefixSplit(const std::string &pinyin, std::size_t maxChars,
+                                                           std::size_t maxWords, std::size_t maxOverreach) const {
+  PrefixSplitResult result;
+  if (maxOverreach == 0 || (maxChars == 0 && maxWords == 0)) {
+    return result;
+  }
+  const TrieNode *rootNode = findNode(pinyin);
+  if (!rootNode || rootNode->children.empty()) {
+    return result;
+  }
+
+  MatchMinHeap charHeap;
+  MatchMinHeap wordHeap;
+  std::string currentKey = pinyin;
+
+  auto collectBranchBound = [&](auto &self, const TrieNode *node, std::size_t depth, bool collectChars) -> void {
+    if (!node || depth > maxOverreach) {
+      return;
+    }
+    const std::size_t limit = collectChars ? maxChars : maxWords;
+    MatchMinHeap &targetHeap = collectChars ? charHeap : wordHeap;
+    const double subtreeMax = collectChars ? node->maxCharSubtreeWeight : node->maxWordSubtreeWeight;
+    if (subtreeMax < 0.0) {
+      return;
+    }
+    if (targetHeap.size() >= limit && subtreeMax <= targetHeap.top().weight) {
+      return;
+    }
+
+    if (depth >= 1) {
+      const auto &candidates = collectChars ? node->charCandidates : node->wordCandidates;
+      for (const auto &[surface, weight] : candidates) {
+        if (targetHeap.size() >= limit && weight <= targetHeap.top().weight) {
+          break;
+        }
+        pushTopK(targetHeap, limit, TrieMatch{surface, currentKey, weight, false, collectChars});
+      }
+    }
+    if (depth >= maxOverreach || node->children.empty()) {
+      return;
+    }
+
+    std::vector<std::pair<char, const TrieNode *>> orderedChildren;
+    orderedChildren.reserve(node->children.size());
+    for (const auto &[ch, child] : node->children) {
+      const double childMax = collectChars ? child->maxCharSubtreeWeight : child->maxWordSubtreeWeight;
+      if (childMax >= 0.0) {
+        orderedChildren.emplace_back(ch, child.get());
+      }
+    }
+    std::sort(orderedChildren.begin(), orderedChildren.end(),
+              [collectChars](const auto &a, const auto &b) {
+                const double wa = collectChars ? a.second->maxCharSubtreeWeight : a.second->maxWordSubtreeWeight;
+                const double wb = collectChars ? b.second->maxCharSubtreeWeight : b.second->maxWordSubtreeWeight;
+                return wa > wb;
+              });
+    for (const auto &[ch, child] : orderedChildren) {
+      const double childMax = collectChars ? child->maxCharSubtreeWeight : child->maxWordSubtreeWeight;
+      if (targetHeap.size() >= limit && childMax <= targetHeap.top().weight) {
+        break;
+      }
+      currentKey.push_back(ch);
+      self(self, child, depth + 1, collectChars);
+      currentKey.pop_back();
+    }
+  };
+
+  if (maxChars > 0) {
+    collectBranchBound(collectBranchBound, rootNode, 0, true);
+    result.singleChars = drainHeapDescending(charHeap);
+  }
+  if (maxWords > 0) {
+    collectBranchBound(collectBranchBound, rootNode, 0, false);
+    result.multiWords = drainHeapDescending(wordHeap);
+  }
+  return result;
 }
 
 std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryExactFullPinyin(const std::string &pinyin,
                                                                     std::size_t maxResults) const {
-  return queryPrefix(m_fullRoot.get(), pinyin, maxResults, 0);
-}
-
-std::vector<PinyinTrie::TrieMatch> PinyinTrie::queryExactAbbrev(const std::string &abbrev,
-                                                                std::size_t maxResults) const {
-  return queryPrefix(m_abbrevRoot.get(), abbrev, maxResults, 0);
+  return queryByFullPinyin(pinyin, maxResults, 0);
 }
 
 }  // namespace babel::fastpath

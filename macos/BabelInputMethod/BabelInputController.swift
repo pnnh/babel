@@ -51,6 +51,7 @@ public class BabelInputController: IMKInputController {
                 previewState: polled.previewState,
                 learningTip: polled.learningTip,
                 candidates: polled.candidates,
+                candidateHint: polled.candidateHint,
                 pageIndex: polled.pageIndex,
                 totalPages: polled.totalPages,
                 cursorRect: cursor
@@ -151,7 +152,7 @@ public class BabelInputController: IMKInputController {
                 hasMarkedText = true
                 BabelLogger.event.debug("Updated markedText: \(result.markedText)")
 
-                if result.previewText.isEmpty && result.candidates.isEmpty {
+                if result.previewText.isEmpty && result.candidates.isEmpty && result.candidateHint.isEmpty {
                     MainActor.assumeIsolated {
                         CandidatePanel.shared.hide()
                     }
@@ -166,6 +167,7 @@ public class BabelInputController: IMKInputController {
                             previewState: result.previewState,
                             learningTip: result.learningTip,
                             candidates: result.candidates,
+                            candidateHint: result.candidateHint,
                             pageIndex: result.pageIndex,
                             totalPages: result.totalPages,
                             cursorRect: lineHeightRect

@@ -62,6 +62,7 @@ class SessionController : public QObject {
       bool learningTipEnabled READ learningTipEnabled WRITE setLearningTipEnabled NOTIFY learningTipEnabledChanged)
   // 统一输入法与同屏工作台核心状态（Daemon IPC、主窗口测试台、独立快捷键浮窗共用同一状态机与 FastCorrector 管线）
   Q_PROPERTY(QVariantList currentCandidates READ currentCandidates NOTIFY currentCandidatesChanged)
+  Q_PROPERTY(QString candidateHintText READ candidateHintText NOTIFY currentCandidatesChanged)
   Q_PROPERTY(int currentCandidatePage READ currentCandidatePage NOTIFY currentCandidatesChanged)
   Q_PROPERTY(int totalCandidatePages READ totalCandidatePages NOTIFY currentCandidatesChanged)
   Q_PROPERTY(bool hasPreviousCandidatePage READ hasPreviousCandidatePage NOTIFY currentCandidatesChanged)
@@ -142,8 +143,10 @@ class SessionController : public QObject {
   int candidatePageIndex() const;
   int candidateTotalPages() const;
 
-  /// 当前光标锚定词的当前页 1–9 手动纠偏/英文补全候选列表（供工作台、浮窗与 IMKit 共用）
+  /// 当前光标锚定词的当前页 1–9 手动纠偏/英文补全候选列表（供工作台与 IMKit 共用）
   QVariantList currentCandidates() const;
+  /// 纯字母词元在三类词库均无命中时的只读中性提示（不可被数字键选中）
+  QString candidateHintText() const;
   int currentCandidatePage() const;
   int totalCandidatePages() const;
   bool hasPreviousCandidatePage() const;
@@ -155,7 +158,7 @@ class SessionController : public QObject {
   QString workbenchCommittedText() const { return m_workbenchCommittedText; }
   QStringList workbenchHistory() const { return m_workbenchHistory; }
 
-  /// 统一处理输入法按键事件（方案 A 整句混合缓冲模式，`` ` `` 引导拼音）
+  /// 统一处理输入法按键事件（方案 A 统一空格分词混输，数字键主动选词）
   babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
   /// 无状态导出当前 IMKit 整句组合态最新预览与候选快照（供 POLL_PREVIEW 异步刷新）
   babel::ipc::KeyDownResponsePayload pollImePreview() const;
@@ -241,6 +244,7 @@ class SessionController : public QObject {
   void clearImeBuffersOnly();
   void syncImeComposingPipeline();
   std::string resolveCurrentImePreviewText() const;
+  const babel::fastpath::PinyinLatticeCell *anchoredCell() const;
   const babel::fastpath::PinyinLatticeCell *activeCandidateCell() const;
   void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
   void rebuildDebugPreviewText();

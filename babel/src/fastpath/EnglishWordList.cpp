@@ -12,7 +12,7 @@ namespace {
 std::string toLowerAscii(const std::string &input) {
   std::string result(input.size(), '\0');
   std::transform(input.begin(), input.end(), result.begin(),
-                  [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
   return result;
 }
 
@@ -95,22 +95,25 @@ int EnglishWordList::getOrCreateChild(int nodeIdx, char ch) {
   return newIdx;
 }
 
-void EnglishWordList::collectSubtreeWords(int nodeIdx,
+void EnglishWordList::collectSubtreeWords(int nodeIdx, std::size_t depthBelowPrefix, std::size_t maxOverreach,
                                           std::vector<std::size_t> &outIndices) const {
-  if (nodeIdx < 0 || static_cast<std::size_t>(nodeIdx) >= m_nodes.size()) {
+  if (nodeIdx < 0 || static_cast<std::size_t>(nodeIdx) >= m_nodes.size() || depthBelowPrefix > maxOverreach) {
     return;
   }
   const auto &node = m_nodes[nodeIdx];
   if (node.isTerminal) {
     outIndices.push_back(node.wordIndex);
   }
+  if (depthBelowPrefix >= maxOverreach) {
+    return;
+  }
   for (int childIdx : node.asciiChildren) {
     if (childIdx >= 0) {
-      collectSubtreeWords(childIdx, outIndices);
+      collectSubtreeWords(childIdx, depthBelowPrefix + 1, maxOverreach, outIndices);
     }
   }
   for (const auto &entry : node.extraChildren) {
-    collectSubtreeWords(entry.second, outIndices);
+    collectSubtreeWords(entry.second, depthBelowPrefix + 1, maxOverreach, outIndices);
   }
 }
 
@@ -152,8 +155,9 @@ double EnglishWordList::wordWeight(const std::string &token) const {
   return it != m_weights.end() ? it->second : 0.0;
 }
 
-std::vector<EnglishWordList::PrefixMatch> EnglishWordList::queryByPrefix(
-    const std::string &prefix, std::size_t maxResults) const {
+std::vector<EnglishWordList::PrefixMatch> EnglishWordList::queryByPrefix(const std::string &prefix,
+                                                                         std::size_t maxResults,
+                                                                         std::size_t maxOverreach) const {
   if (prefix.empty() || maxResults == 0 || m_nodes.empty()) {
     return {};
   }
@@ -166,21 +170,12 @@ std::vector<EnglishWordList::PrefixMatch> EnglishWordList::queryByPrefix(
     }
   }
 
-  std::vector<PrefixMatch> results;
-  if (maxResults <= kCachedTopLimit) {
-    const auto &cached = m_nodes[nodeIdx].topIndices;
-    const std::size_t count = std::min(maxResults, cached.size());
-    results.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-      results.push_back(m_orderedWords[cached[i]]);
-    }
-    return results;
-  }
-
   std::vector<std::size_t> allIndices;
-  collectSubtreeWords(nodeIdx, allIndices);
+  collectSubtreeWords(nodeIdx, 0, maxOverreach, allIndices);
+  // 下标升序等价于词频权重降序
   std::sort(allIndices.begin(), allIndices.end());
   const std::size_t count = std::min(maxResults, allIndices.size());
+  std::vector<PrefixMatch> results;
   results.reserve(count);
   for (std::size_t i = 0; i < count; ++i) {
     results.push_back(m_orderedWords[allIndices[i]]);

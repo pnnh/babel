@@ -93,19 +93,21 @@ public final class CandidatePanel {
         panel.contentView = effectView
     }
 
-    /// 刷新双层面板（上层整句中文预览+学习提示，下层当前词 1–9 候选）并将浮窗锚定到光标屏幕坐标
+    /// 刷新双层面板（上层整句预览+学习提示，下层当前词 1–9 候选或零命中中性提醒）并将浮窗锚定到光标屏幕坐标
     public func update(
         previewText: String,
         previewState: String,
         learningTip: String,
         candidates: [String],
+        candidateHint: String = "",
         pageIndex: Int,
         totalPages: Int,
         cursorRect: NSRect
     ) {
         let hasPreview = !previewText.isEmpty
         let hasCandidates = !candidates.isEmpty
-        guard hasPreview || hasCandidates else {
+        let hasHint = !hasCandidates && !candidateHint.isEmpty
+        guard hasPreview || hasCandidates || hasHint else {
             hide()
             return
         }
@@ -180,11 +182,18 @@ public final class CandidatePanel {
                 candidateStackView.addArrangedSubview(pageLabel)
             }
             candidateStackView.isHidden = false
+        } else if hasHint {
+            let hintLabel = NSTextField(labelWithString: candidateHint)
+            hintLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+            hintLabel.textColor = NSColor.secondaryLabelColor
+            hintLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            candidateStackView.addArrangedSubview(hintLabel)
+            candidateStackView.isHidden = false
         } else {
             candidateStackView.isHidden = true
         }
 
-        separatorBox.isHidden = !(hasPreview && hasCandidates)
+        separatorBox.isHidden = !(hasPreview && (hasCandidates || hasHint))
 
         rootStackView.layoutSubtreeIfNeeded()
         effectView.layoutSubtreeIfNeeded()

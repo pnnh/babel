@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <optional>
 #include <string>
 
@@ -20,123 +19,94 @@ std::vector<DictionaryEntry> sampleEntries() {
   };
 }
 
-/// 查找候选词形在结果中对应的权重，便于按词形断言权重值而不依赖候选顺序。
 double weightOf(const std::vector<PinyinTrie::TrieMatch> &results, const std::string &surface) {
   for (const auto &match : results) {
-    if (match.surfaceForm == surface) return match.weight;
+    if (match.surfaceForm == surface) {
+      return match.weight;
+    }
   }
   return -1.0;
 }
 
-/// 查找候选词形在结果中对应的 `exactLengthMatch` 标记，未命中时返回
-/// std::nullopt（调用方据此区分"未命中"与"命中但为溢出匹配"）。
 std::optional<bool> exactLengthMatchOf(const std::vector<PinyinTrie::TrieMatch> &results, const std::string &surface) {
   for (const auto &match : results) {
-    if (match.surfaceForm == surface) return match.exactLengthMatch;
+    if (match.surfaceForm == surface) {
+      return match.exactLengthMatch;
+    }
   }
   return std::nullopt;
 }
 }  // namespace
 
-// T016 [US1]：全拼/简拼匹配命中率。
-
-TEST(PinyinTrieTest, QueryByFullPinyinExactMatch) {
+TEST(PinyinTrieTest, QueryExactFullPinyinReturnsMatchedKeyAndSingleCharFlag) {
   PinyinTrie trie;
   trie.build(sampleEntries());
-  const auto results = trie.queryByFullPinyin("nihao");
-  ASSERT_FALSE(results.empty());
-  EXPECT_EQ(results.front().surfaceForm, "你好");
-  EXPECT_TRUE(results.front().exactLengthMatch);
+
+  const auto exactWord = trie.queryExactFullPinyin("nihao");
+  ASSERT_EQ(exactWord.size(), 1u);
+  EXPECT_EQ(exactWord.front().surfaceForm, "你好");
+  EXPECT_EQ(exactWord.front().matchedPinyin, "nihao");
+  EXPECT_TRUE(exactWord.front().exactLengthMatch);
+  EXPECT_FALSE(exactWord.front().isSingleChar);
+
+  const auto exactChar = trie.queryExactFullPinyin("ni");
+  ASSERT_EQ(exactChar.size(), 1u);
+  EXPECT_EQ(exactChar.front().surfaceForm, "你");
+  EXPECT_EQ(exactChar.front().matchedPinyin, "ni");
+  EXPECT_TRUE(exactChar.front().exactLengthMatch);
+  EXPECT_TRUE(exactChar.front().isSingleChar);
 }
 
-TEST(PinyinTrieTest, QueryByFullPinyinPrefixReturnsAllMatches) {
-  PinyinTrie trie;
-  trie.build(sampleEntries());
-  const auto results = trie.queryByFullPinyin("hao");
-  // "hao" 是 "好"(haode 前缀匹配不成立，haode 全拼是 "haode" 非 "hao") 的精确全拼，
-  // 应至少命中 "好"。
-  ASSERT_FALSE(results.empty());
-  EXPECT_NE(weightOf(results, "好"), -1.0);
-}
-
-TEST(PinyinTrieTest, QueryByAbbrevMatchesInitialLetters) {
-  PinyinTrie trie;
-  trie.build(sampleEntries());
-  const auto results = trie.queryByAbbrev("nh");
-  ASSERT_FALSE(results.empty());
-  EXPECT_EQ(results.front().surfaceForm, "你好");
-}
-
-TEST(PinyinTrieTest, QueryRanksByFrequencyWeightDescending) {
+TEST(PinyinTrieTest, QueryByFullPinyinRanksByFrequencyWeightDescending) {
   PinyinTrie trie;
   trie.build({
       {1, "低频候选", "ni", "n", 1.0},
       {2, "你", "ni", "n", 100.0},
   });
-  const auto results = trie.queryByFullPinyin("ni", 2);
+  const auto results = trie.queryByFullPinyin("ni", 2, 0);
   ASSERT_EQ(results.size(), 2u);
-  EXPECT_EQ(results.front().surfaceForm, "你");  // 词频更高者排在前面
+  EXPECT_EQ(results.front().surfaceForm, "你");
+  EXPECT_DOUBLE_EQ(weightOf(results, "低频候选"), 1.0);
 }
 
-// T014 [US2]：queryByFullPinyin()/queryByAbbrev() 新返回类型携带 frequencyWeight
-// （而非丢弃权重的 std::vector<std::string>），供 FastCorrector::buildLattice()
-// 构建多候选格位时参与排序/归一化（research.md §5.1/data-model.md §1）。
-TEST(PinyinTrieTest, QueryByFullPinyinReturnsWeightAlongsideSurfaceForm) {
+TEST(PinyinTrieTest, QueryPrefixSplitSeparatesCharsAndWordsAndRespectsOverreachSix) {
   PinyinTrie trie;
-  trie.build(sampleEntries());
-  const auto results = trie.queryByFullPinyin("nihao", 5);
-  ASSERT_FALSE(results.empty());
-  EXPECT_DOUBLE_EQ(weightOf(results, "你好"), 50.0);
+  trie.build({
+      {1, "和", "he", "h", 300.0},            // exact char（不应出现在真前缀 split 结果）
+      {2, "黑", "hei", "h", 250.0},           // overreach = 1（singleChar）
+      {3, "横", "heng", "h", 220.0},          // overreach = 2（singleChar）
+      {4, "和气", "heqi", "hq", 200.0},       // overreach = 2（multiWord）
+      {5, "合作社", "hezuoshe", "hzs", 190.0},  // overreach = 6（恰好边界 <= 2+6）
+      {6, "不可及词", "heabcdefg", "h", 999.0},  // overreach = 7（超过 maxOverreach=6，必须排除）
+  });
+
+  const auto split = trie.queryPrefixSplit("he", 10, 10, PinyinTrie::kDefaultPrefixOverreach);
+  ASSERT_EQ(split.singleChars.size(), 2u);
+  EXPECT_EQ(split.singleChars[0].surfaceForm, "黑");
+  EXPECT_EQ(split.singleChars[0].matchedPinyin, "hei");
+  EXPECT_FALSE(split.singleChars[0].exactLengthMatch);
+  EXPECT_TRUE(split.singleChars[0].isSingleChar);
+  EXPECT_EQ(split.singleChars[1].surfaceForm, "横");
+  EXPECT_EQ(split.singleChars[1].matchedPinyin, "heng");
+
+  ASSERT_EQ(split.multiWords.size(), 2u);
+  EXPECT_EQ(split.multiWords[0].surfaceForm, "和气");
+  EXPECT_EQ(split.multiWords[0].matchedPinyin, "heqi");
+  EXPECT_FALSE(split.multiWords[0].isSingleChar);
+  EXPECT_EQ(split.multiWords[1].surfaceForm, "合作社");
+  EXPECT_EQ(split.multiWords[1].matchedPinyin, "hezuoshe");
+
+  EXPECT_EQ(weightOf(split.multiWords, "不可及词"), -1.0);
 }
 
-TEST(PinyinTrieTest, QueryByAbbrevReturnsWeightAlongsideSurfaceForm) {
-  PinyinTrie trie;
-  trie.build(sampleEntries());
-  const auto results = trie.queryByAbbrev("nh", 5);
-  ASSERT_FALSE(results.empty());
-  EXPECT_DOUBLE_EQ(weightOf(results, "你好"), 50.0);
-}
-
-TEST(PinyinTrieTest, UnknownPrefixReturnsEmpty) {
+TEST(PinyinTrieTest, UnknownPrefixReturnsEmptyAndOverreachZeroOnlyReturnsExact) {
   PinyinTrie trie;
   trie.build(sampleEntries());
   EXPECT_TRUE(trie.queryByFullPinyin("zzzzz").empty());
-  EXPECT_TRUE(trie.queryByAbbrev("zzzzz").empty());
-}
+  EXPECT_TRUE(trie.queryExactFullPinyin("nh").empty());  // 已移除简拼匹配
 
-// bugfix: english-word-pinyin-misdetection 候选方向 2 —— queryByFullPinyin() 需
-// 对"查询串恰为某个更长词条全拼前缀"的溢出匹配做上限约束，避免合法英文单词
-// （如 "want"）被前缀命中为远长于自身的无关词条（如全拼 "wantai" 的"万台"）。
-
-TEST(PinyinTrieTest, QueryByFullPinyinRejectsExcessivePrefixOverreach) {
-  PinyinTrie trie;
-  trie.build({
-      {1, "万台", "wantai", "wt", 100.0},
-  });
-  // "want" 是 "wantai" 的前缀，但溢出量（6-4=2）超过允许上限，不应被命中
-  // （assessment.md 确认的 want→万台 根因场景）。
-  const auto results = trie.queryByFullPinyin("want");
-  EXPECT_TRUE(results.empty());
-}
-
-TEST(PinyinTrieTest, QueryByFullPinyinExactMatchReportsExactLengthMatchTrue) {
-  PinyinTrie trie;
-  trie.build(sampleEntries());
-  const auto exact = exactLengthMatchOf(trie.queryByFullPinyin("hao"), "好");
+  const auto exact = exactLengthMatchOf(trie.queryByFullPinyin("hao", 5, 0), "好");
   ASSERT_TRUE(exact.has_value());
   EXPECT_TRUE(*exact);
-}
-
-TEST(PinyinTrieTest, QueryByFullPinyinRespectsCustomMaxOverreachForPrefixPrediction) {
-  PinyinTrie trie;
-  trie.build({
-      {1, "万台", "wantai", "wt", 100.0},
-  });
-  // 默认溢出上限(1)拒绝溢出量 2 的匹配
-  EXPECT_TRUE(trie.queryByFullPinyin("want", 5).empty());
-  // 前缀联想上限(3)允许命中溢出量 <= 3 的词条
-  const auto predicted = trie.queryByFullPinyin("want", 5, PinyinTrie::kMaxPrefixPredictionOverreach);
-  ASSERT_EQ(predicted.size(), 1u);
-  EXPECT_EQ(predicted.front().surfaceForm, "万台");
-  EXPECT_FALSE(predicted.front().exactLengthMatch);
+  EXPECT_EQ(weightOf(trie.queryByFullPinyin("hao", 5, 0), "好的"), -1.0);
 }

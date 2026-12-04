@@ -110,6 +110,7 @@ IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePa
   obj[QStringLiteral("previewText")] = QString::fromStdString(payload.previewText);
   obj[QStringLiteral("previewState")] = QString::fromStdString(payload.previewState);
   obj[QStringLiteral("learningTip")] = QString::fromStdString(payload.learningTip);
+  obj[QStringLiteral("candidateHint")] = QString::fromStdString(payload.candidateHint);
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;

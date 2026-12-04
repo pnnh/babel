@@ -63,3 +63,27 @@ TEST(EnglishWordListTest, LoadFromMissingFileAndEmptyPrefixReturnEmptySafely) {
   EXPECT_TRUE(nonEmpty.queryByPrefix("he", 0).empty());
 }
 
+TEST(EnglishWordListTest, QueryByPrefixEnforcesMaxOverreachWithoutDroppingHighFrequencyValidWords) {
+  // 构造超高频超长词在词表最前面，验证不会挤占 topIndices 导致合规词被漏掉
+  std::vector<std::string> words = {
+      "multimillionaire",
+      "multidimensional",
+      "multiculturalism",
+      "music",   // 5 字母，输入 "mu" 时 overreach = 3 <= 6，必须命中
+      "mutual",  // 6 字母，输入 "mu" 时 overreach = 4 <= 6，必须命中
+      "museum",  // 6 字母，输入 "mu" 时 overreach = 4 <= 6，必须命中
+      "mubiaoaa",  // 8 字母，恰好 boundary 2 + 6 = 8，必须命中
+      "mubiaoaaa", // 9 字母，overreach = 7 > 6，必须排除
+  };
+  const auto list = EnglishWordList::fromWords(words);
+  const auto hits = list.queryByPrefix("mu", 9, EnglishWordList::kDefaultMaxPrefixOverreach);
+  ASSERT_EQ(hits.size(), 4u);
+  EXPECT_EQ(hits[0].word, "music");
+  EXPECT_EQ(hits[1].word, "mutual");
+  EXPECT_EQ(hits[2].word, "museum");
+  EXPECT_EQ(hits[3].word, "mubiaoaa");
+  for (const auto &m : hits) {
+    EXPECT_LE(m.word.size(), 2u + 6u);
+  }
+}
+

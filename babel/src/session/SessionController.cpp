@@ -689,7 +689,7 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
 
   m_normalizedCandidate.lattice = std::move(lattice);
 
-  // T022：对存在多候选的拼音格位输出开发诊断日志
+  // T022：对存在多候选的词格输出开发诊断日志
   if (m_fastCorrector) {
     for (const auto &cell : m_normalizedCandidate.lattice.cells) {
       if (!cell.isAmbiguous()) {
@@ -697,7 +697,8 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
       }
       QStringList parts;
       for (const auto &candidate : cell.candidates) {
-        parts << QStringLiteral("%1:%2").arg(candidate.surfaceForm).arg(candidate.normalizedWeight, 0, 'f', 2);
+        const QString &label = candidate.displayText.isEmpty() ? candidate.surfaceForm : candidate.displayText;
+        parts << QStringLiteral("%1:%2").arg(label).arg(candidate.normalizedWeight, 0, 'f', 2);
       }
       spdlog::debug("[Lattice] pos={} token={} candidates=[{}]", cell.tokenIndex,
                     cell.originalToken.toStdString(), parts.join(QStringLiteral(", ")).toStdString());
@@ -707,7 +708,7 @@ void SessionController::submitKeystrokes(const QString &text, int cursorPosition
   refreshNormalizedAndSlowPath();
 }
 
-const babel::fastpath::PinyinLatticeCell *SessionController::activeCandidateCell() const {
+const babel::fastpath::PinyinLatticeCell *SessionController::anchoredCell() const {
   if (m_candidatesDismissedByEsc) {
     return nullptr;
   }
@@ -716,18 +717,28 @@ const babel::fastpath::PinyinLatticeCell *SessionController::activeCandidateCell
       lattice.currentTokenIndex >= static_cast<int>(lattice.cells.size())) {
     return nullptr;
   }
-  const auto &cell = lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)];
-  if (cell.candidates.empty()) {
+  return &lattice.cells[static_cast<std::size_t>(lattice.currentTokenIndex)];
+}
+
+const babel::fastpath::PinyinLatticeCell *SessionController::activeCandidateCell() const {
+  const auto *cell = anchoredCell();
+  if (!cell || cell->candidates.empty()) {
     return nullptr;
   }
-  // 仅包含 1 个透传原词（标点、数字、孤立反引号、或无前缀补全的英文原词）时不弹出候选栏
-  if (cell.candidates.size() == 1 &&
-      (cell.candidates.front().source == babel::fastpath::CandidateEntry::Source::Passthrough ||
-       (cell.candidates.front().source == babel::fastpath::CandidateEntry::Source::EnglishWordListPassthrough &&
-        cell.candidates.front().surfaceForm == cell.originalToken))) {
+  // 仅包含 1 条非字母 Passthrough 透传原词（标点、数字、已有中文）时不弹出候选栏
+  if (cell->candidates.size() == 1 &&
+      cell->candidates.front().source == babel::fastpath::CandidateEntry::Source::Passthrough) {
     return nullptr;
   }
-  return &cell;
+  return cell;
+}
+
+QString SessionController::candidateHintText() const {
+  const auto *cell = anchoredCell();
+  if (cell && cell->isZeroHitAlphabetic && cell->candidates.empty()) {
+    return QStringLiteral("词表暂无匹配项，可继续输入或按空格拆分");
+  }
+  return QString();
 }
 
 int SessionController::totalCandidatePages() const {
@@ -763,9 +774,10 @@ QVariantList SessionController::currentCandidates() const {
   const std::size_t startIdx = static_cast<std::size_t>(safePage) * kImeCandidatePageSize;
   const std::size_t endIdx = std::min(startIdx + kImeCandidatePageSize, cell->candidates.size());
   for (std::size_t i = startIdx; i < endIdx; ++i) {
+    const auto &cand = cell->candidates[i];
     QVariantMap item;
     item.insert(QStringLiteral("number"), static_cast<int>(i - startIdx) + 1);
-    item.insert(QStringLiteral("text"), cell->candidates[i].surfaceForm);
+    item.insert(QStringLiteral("text"), cand.displayText.isEmpty() ? cand.surfaceForm : cand.displayText);
     list.push_back(std::move(item));
   }
   return list;
@@ -788,7 +800,7 @@ void SessionController::nextCandidatePage() {
 }
 
 bool SessionController::dismissCandidates() {
-  if (!activeCandidateCell()) {
+  if (!activeCandidateCell() && candidateHintText().isEmpty()) {
     return false;
   }
   m_candidatesDismissedByEsc = true;
@@ -821,6 +833,8 @@ void SessionController::selectCandidate(int number) {
   const QString selected = cell->candidates[candIdx].surfaceForm;
   m_manualOverrides[static_cast<std::size_t>(tokenIdx)] = selected;
   m_normalizedCandidate.lattice.cells[static_cast<std::size_t>(tokenIdx)].manualOverride = selected;
+  // 选词后立即收起当前词候选栏，避免误触发后续数字或阻塞继续输入
+  m_candidatesDismissedByEsc = true;
   // 非破坏性纠偏：保持原始输入文本不变，仅刷新调试预览、快流结果与慢流防抖任务
   refreshNormalizedAndSlowPath();
   emit imeCompositionChanged();
@@ -988,7 +1002,8 @@ QStringList SessionController::candidateList() const {
   const std::size_t startIdx = static_cast<std::size_t>(safePage) * kImeCandidatePageSize;
   const std::size_t endIdx = std::min(startIdx + kImeCandidatePageSize, cell->candidates.size());
   for (std::size_t i = startIdx; i < endIdx; ++i) {
-    list.push_back(cell->candidates[i].surfaceForm);
+    const auto &cand = cell->candidates[i];
+    list.push_back(cand.displayText.isEmpty() ? cand.surfaceForm : cand.displayText);
   }
   return list;
 }
@@ -1060,6 +1075,7 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
     resp.learningTip = m_learningTipText.toStdString();
   }
 
+  resp.candidateHint = candidateHintText().toStdString();
   const int pages = totalCandidatePages();
   resp.totalPages = pages;
   resp.pageIndex = currentCandidatePage();
@@ -1068,7 +1084,9 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
     const std::size_t startIdx = static_cast<std::size_t>(resp.pageIndex) * kImeCandidatePageSize;
     const std::size_t endIdx = std::min(startIdx + kImeCandidatePageSize, cell->candidates.size());
     for (std::size_t i = startIdx; i < endIdx; ++i) {
-      resp.candidates.push_back(cell->candidates[i].surfaceForm.toStdString());
+      const auto &cand = cell->candidates[i];
+      const QString &label = cand.displayText.isEmpty() ? cand.surfaceForm : cand.displayText;
+      resp.candidates.push_back(label.toStdString());
     }
   }
   return resp;
@@ -1090,9 +1108,10 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - startTime).count();
     spdlog::debug(
         "[IME] keyDown(keyCode={}, chars='{}', mods=0x{:x}) -> action={} consumed={} marked='{}' preview='{}' "
-        "state={} commit='{}' cands={} page={}/{} ({}us)",
+        "state={} commit='{}' cands={} hint='{}' page={}/{} ({}us)",
         keyCode, characters, modifiers, resp.action, resp.consumed, resp.markedText, resp.previewText,
-        resp.previewState, resp.commitText, resp.candidates.size(), resp.pageIndex, resp.totalPages, elapsedUs);
+        resp.previewState, resp.commitText, resp.candidates.size(), resp.candidateHint, resp.pageIndex, resp.totalPages,
+        elapsedUs);
     if (elapsedUs > 5000) {
       spdlog::warn("[IME] Slow keyDown handling detected: {}us for composing='{}'", elapsedUs, m_imeComposingText);
     }
@@ -1110,11 +1129,10 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
     return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
   }
 
-  // 空组字态：接受英文字母或反引号 ` 起始进入混输组字会话（英文补全或反引号精确拼音）
+  // 空组字态：仅接受英文字母进入混输组字会话（移除反引号 ` 引导）
   if (m_imeComposingText.empty()) {
     if (characters.size() == 1 &&
-        ((characters[0] >= 'a' && characters[0] <= 'z') || (characters[0] >= 'A' && characters[0] <= 'Z') ||
-         characters[0] == '`')) {
+        ((characters[0] >= 'a' && characters[0] <= 'z') || (characters[0] >= 'A' && characters[0] <= 'Z'))) {
       m_imeComposingText.push_back(characters[0]);
       syncImeComposingPipeline();
       return finishWithLog(buildImePreeditResponse());

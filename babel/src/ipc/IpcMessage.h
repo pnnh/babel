@@ -37,6 +37,7 @@ struct KeyDownResponsePayload {
   std::string previewText;              ///< 整句实时中文预览（快流规整或慢流 AI 译写）
   std::string previewState;             ///< 预览生成状态（Idle/Debouncing/Generating/Ready/Stale）
   std::string learningTip;              ///< 慢流英文学习提示（中/高配且开启开关时非空）
+  std::string candidateHint;            ///< 纯字母词元三类词库零命中时的中性提醒文案（不可选中）
 };
 
 struct HelloResponsePayload {
