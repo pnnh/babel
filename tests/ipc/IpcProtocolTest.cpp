@@ -392,3 +392,31 @@ TEST(IpcProtocolTest, All26LettersProduceUnifiedResponsesFastUnderRealScale) {
     EXPECT_LT(elapsedUs, 10000) << "letter=" << ch << " elapsedUs=" << elapsedUs;
   }
 }
+
+TEST(IpcProtocolTest, KeyDownResponsePayloadSerializesCursorPositionAndDefaultsToMinusOne) {
+  KeyDownResponsePayload defaultPayload;
+  EXPECT_EQ(defaultPayload.cursorPosition, -1);
+
+  KeyDownResponsePayload cursorPayload;
+  cursorPayload.consumed = true;
+  cursorPayload.action = "UPDATE_PREEDIT";
+  cursorPayload.markedText = "meiyou chifan";
+  cursorPayload.cursorPosition = 6;
+
+  const IpcMessage resp = IpcMessage::makeKeyDownResponse(301, cursorPayload, MessageType::PollPreview);
+  std::vector<uint8_t> frame = resp.serialize();
+  const auto extracted = tryExtractFrame(frame);
+  ASSERT_TRUE(extracted.has_value());
+
+  const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(extracted->rawPayloadJson));
+  ASSERT_TRUE(doc.isObject());
+  EXPECT_EQ(doc.object().value(QStringLiteral("cursorPosition")).toInt(-99), 6);
+
+  const IpcMessage defMsg = IpcMessage::makeKeyDownResponse(302, defaultPayload);
+  std::vector<uint8_t> defFrame = defMsg.serialize();
+  const auto extractedDef = tryExtractFrame(defFrame);
+  ASSERT_TRUE(extractedDef.has_value());
+  const QJsonDocument defDoc = QJsonDocument::fromJson(QByteArray::fromStdString(extractedDef->rawPayloadJson));
+  ASSERT_TRUE(defDoc.isObject());
+  EXPECT_EQ(defDoc.object().value(QStringLiteral("cursorPosition")).toInt(-99), -1);
+}

@@ -15,7 +15,7 @@ public class BabelInputController: IMKInputController {
     }
 
     private func startOrUpdatePreviewPolling(previewState: String) {
-        let needsPolling = hasMarkedText && (previewState == "Debouncing" || previewState == "Generating")
+        let needsPolling = hasMarkedText && (previewState == "Debouncing" || previewState == "Generating" || previewState == "Stale")
         if !needsPolling {
             stopPreviewPolling()
             return
@@ -57,7 +57,7 @@ public class BabelInputController: IMKInputController {
                 cursorRect: cursor
             )
         }
-        if polled.previewState != "Debouncing" && polled.previewState != "Generating" {
+        if polled.previewState != "Debouncing" && polled.previewState != "Generating" && polled.previewState != "Stale" {
             stopPreviewPolling()
         }
     }
@@ -96,8 +96,16 @@ public class BabelInputController: IMKInputController {
             return false
         }
 
-        // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传
-        if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+        let keyCode = Int(event.keyCode)
+
+        // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传；
+        // 例外：预编辑态下仅按 Option+←/→（无 Command/Control）时放行给后端执行按词跳转
+        let unsupportedMods = event.modifierFlags.intersection([.command, .control, .option])
+        let isComposingWordJump = hasMarkedText
+            && event.modifierFlags.intersection([.command, .control]).isEmpty
+            && event.modifierFlags.contains(.option)
+            && (keyCode == 123 || keyCode == 124)
+        if !unsupportedMods.isEmpty && !isComposingWordJump {
             clearClientMarkedText(client)
             MainActor.assumeIsolated {
                 CandidatePanel.shared.hide()
@@ -105,8 +113,6 @@ public class BabelInputController: IMKInputController {
             ipcClient.sendReset()
             return false
         }
-
-        let keyCode = Int(event.keyCode)
         let rawChars = event.characters ?? ""
         // 清洗控制字符（如 Backspace \u{08}、Delete \u{7f}、Return \r 及功能键私用区），避免透传或污染组合串
         let printableChars = String(rawChars.unicodeScalars.filter { scalar in
@@ -144,9 +150,12 @@ public class BabelInputController: IMKInputController {
                     ]
                 )
                 let utf16Len = (result.markedText as NSString).length
+                let safeCursor = (result.cursorPosition >= 0 && result.cursorPosition <= utf16Len)
+                    ? result.cursorPosition
+                    : utf16Len
                 activeClient.setMarkedText(
                     markedString,
-                    selectionRange: NSRange(location: utf16Len, length: 0),
+                    selectionRange: NSRange(location: safeCursor, length: 0),
                     replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
                 )
                 hasMarkedText = true

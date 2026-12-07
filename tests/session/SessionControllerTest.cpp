@@ -17,6 +17,7 @@
 #include "babel/src/fastpath/StatisticalContextReranker.h"
 #include "babel/src/fastpath/UserLexiconStore.h"
 #include "babel/src/inject/ClipboardWriter.h"
+#include "babel/src/session/ImeKeyEvent.h"
 #include "babel/src/session/SessionController.h"
 #include "babel/src/slowpath/DebounceScheduler.h"
 #include "babel/src/slowpath/LlmEngine.h"
@@ -1068,4 +1069,241 @@ TEST(SessionControllerTest, ImeTabSelectsFirstCandidateAcrossSchemesAndRespectsB
   EXPECT_TRUE(tabOnZeroHit.consumed);
   EXPECT_EQ(tabOnZeroHit.markedText, "xqzw");
   EXPECT_EQ(tabOnZeroHit.previewText, "xqzw");
+}
+
+TEST(SessionControllerTest, SlowPathStaleStateTracksLatestPreviewAndSkipsCursorOnlyRetrigger) {
+  ensureCoreApplication();
+
+  // 1) 无条件验证 DebounceScheduler Ready -> Stale -> Generating -> Ready 状态推进
+  {
+    int triggers = 0;
+    babel::slowpath::DebounceScheduler sched(std::chrono::milliseconds(10),
+                                             [&triggers](const QString &) { ++triggers; });
+    const auto t0 = std::chrono::steady_clock::now();
+    sched.onInputChanged(QStringLiteral("没有吃饭也饿"), t0);
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Debouncing);
+    sched.tick(t0 + std::chrono::milliseconds(20));
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Generating);
+    sched.markGenerationComplete();
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Ready);
+
+    // 2) Ready 后继续追加新输入：进入 Stale，待新防抖完成后再次生成并回归 Ready
+    sched.onInputChanged(QStringLiteral("没有吃饭也饿为什么"), t0 + std::chrono::milliseconds(30));
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Stale);
+    sched.tick(t0 + std::chrono::milliseconds(50));
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Generating);
+    sched.markGenerationComplete();
+    EXPECT_EQ(sched.state(), babel::session::GenerationState::Ready);
+    EXPECT_EQ(triggers, 2);
+  }
+
+  // 3) 若本地存在可用模型，验证 SessionController：仅移动光标不触发 Stale，追加修改才推进至 Stale
+  const auto modelPath = babel::slowpath::ModelPaths::resolveModelFilePath();
+  auto engine = std::make_shared<babel::slowpath::LlmEngine>(modelPath);
+  if (!engine->modelAvailable()) {
+    return;
+  }
+
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      std::vector<babel::fastpath::DictionaryEntry>{
+          {1, "也", "ye", "y", 5000.0, "ye"},
+          {2, "饿", "e", "e", 5000.0, "e"},
+      },
+      babel::fastpath::EnglishWordList::fromWords({})));
+  controller.setLlmEngine(engine);
+
+  int slowTriggerCount = 0;
+  auto scheduler = std::make_unique<babel::slowpath::DebounceScheduler>(
+      std::chrono::milliseconds(0), [&slowTriggerCount](const QString &) { ++slowTriggerCount; });
+  auto *schedPtr = scheduler.get();
+  controller.setDebounceScheduler(std::move(scheduler));
+
+  controller.handleImeKeyDown(0, "y");
+  controller.handleImeKeyDown(0, "e");
+  EXPECT_EQ(controller.pollImePreview().previewState, "Debouncing");
+  schedPtr->tick(std::chrono::steady_clock::now() + std::chrono::milliseconds(5));
+  EXPECT_EQ(slowTriggerCount, 1);
+  schedPtr->markGenerationComplete();
+  controller.pollSlowPath();
+  EXPECT_EQ(schedPtr->state(), babel::session::GenerationState::Ready);
+
+  // 光标左移而不修改文本内容：不得退化为 Stale 或增加慢流触发次数
+  const auto afterLeft = controller.handleImeKeyDown(123, "", 0);
+  EXPECT_TRUE(afterLeft.consumed);
+  EXPECT_EQ(afterLeft.cursorPosition, 1);
+  EXPECT_EQ(schedPtr->state(), babel::session::GenerationState::Ready);
+  EXPECT_EQ(slowTriggerCount, 1);
+
+  // 追加输入新内容：进入 Stale，pollImePreview() 如实暴露 "Stale" 以保持客户端轮询
+  controller.handleImeKeyDown(119, "", 0);  // End
+  controller.handleImeKeyDown(49, " ");
+  controller.handleImeKeyDown(0, "e");
+  EXPECT_EQ(controller.pollImePreview().previewState, "Stale");
+}
+
+TEST(SessionControllerTest, ImeCursorNavigationInsertionDeletionAndMiddleCommit) {
+  ensureCoreApplication();
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      std::vector<babel::fastpath::DictionaryEntry>{
+          {1, "没有", "meiyou", "my", 5000.0, "mei you"},
+          {2, "吃饭", "chifan", "cf", 5000.0, "chi fan"},
+          {3, "也", "ye", "y", 5000.0, "ye"},
+          {4, "野", "ye", "y", 3000.0, "ye"},
+          {5, "不", "bu", "b", 5000.0, "bu"},
+          {6, "饿", "e", "e", 5000.0, "e"},
+      },
+      babel::fastpath::EnglishWordList::fromWords({})));
+
+  const auto typeWord = [&](const std::string &word) {
+    for (char ch : word) {
+      controller.handleImeKeyDown(0, std::string(1, ch));
+    }
+  };
+
+  // 输入 "meiyou chifan ye e" 并逐词手动选定：没有 吃饭 也 饿
+  typeWord("meiyou");
+  controller.handleImeKeyDown(48, "", 0);  // Tab -> 没有
+  controller.handleImeKeyDown(49, " ");
+  typeWord("chifan");
+  controller.handleImeKeyDown(48, "", 0);  // Tab -> 吃饭
+  controller.handleImeKeyDown(49, " ");
+  typeWord("ye");
+  controller.handleImeKeyDown(48, "", 0);  // Tab -> 也
+  controller.handleImeKeyDown(49, " ");
+  typeWord("e");
+  const auto beforeMove = controller.handleImeKeyDown(48, "", 0);  // Tab -> 饿
+  EXPECT_EQ(beforeMove.markedText, "meiyou chifan ye e");
+  EXPECT_EQ(beforeMove.cursorPosition, 18);
+  EXPECT_EQ(beforeMove.previewText, "没有吃饭也饿");
+  EXPECT_TRUE(beforeMove.candidates.empty());  // 选完后已收起
+
+  // 1) 按 Left 跨过 'e' 再跨过 'ye'：回到 "ye" 词元时自动重弹 "ye" 的候选框
+  auto r1 = controller.handleImeKeyDown(123, "", 0);  // cursor 17 (e 左侧)
+  EXPECT_EQ(r1.cursorPosition, 17);
+  auto r2 = controller.handleImeKeyDown(123, "", 0);  // cursor 16 ("ye" 右侧)
+  EXPECT_EQ(r2.cursorPosition, 16);
+  EXPECT_FALSE(r2.candidates.empty());
+  EXPECT_EQ(r2.candidates[0], "ye 也");
+
+  // 若用户在句中按 '2' 改选为 "野"
+  const auto reselected = controller.handleImeKeyDown(0, "2");
+  EXPECT_EQ(reselected.previewText, "没有吃饭野饿");
+
+  // 2) 在 "ye" 与 "e" 之间按空格隔出词位，输入 "bx" 后用 Backspace 修正为 "bu"，再按 Tab 选 "不"
+  controller.handleImeKeyDown(49, " ");    // "meiyou chifan ye  e", cursor 17
+  typeWord("bx");                          // "meiyou chifan ye bx e", cursor 19
+  controller.handleImeKeyDown(51, "", 0);  // Backspace 删 'x' -> "meiyou chifan ye b e", cursor 18
+  typeWord("u");                           // "meiyou chifan ye bu e", cursor 19
+  const auto withBu = controller.handleImeKeyDown(48, "", 0);  // Tab -> 不
+  EXPECT_EQ(withBu.markedText, "meiyou chifan ye bu e");
+  EXPECT_EQ(withBu.cursorPosition, 19);
+  // 验证左右两端既定手选词（没有/吃饭/野/饿）全部双端保留
+  EXPECT_EQ(withBu.previewText, "没有吃饭野不饿");
+
+  // 3) 无论光标在句中（cursor=19 < 21）还是句尾，按 Enter 提交完整整句预览
+  const auto committed = controller.handleImeKeyDown(36, "\r", 0);
+  EXPECT_TRUE(committed.consumed);
+  EXPECT_EQ(committed.action, "COMMIT_TEXT");
+  EXPECT_EQ(committed.commitText, "没有吃饭野不饿");
+  EXPECT_TRUE(controller.composingPreeditText().isEmpty());
+
+  // 4) 多字节 UTF-8（含非 BMP 代理对）句中删除安全性检查
+  typeWord("ab");
+  controller.handleImeKeyEvent({babel::session::ImeKey::Printable, "😀", 0});  // UTF-16 长度 2
+  typeWord("c");
+  EXPECT_EQ(controller.composingPreeditText().toStdString(), "ab😀c");
+  controller.handleImeKeyDown(123, "", 0);  // cursor 在 c 左（😀 右），UTF-16=4
+  const auto afterDelEmoji = controller.handleImeKeyDown(51, "", 0);  // Backspace 应完整删掉整个 😀
+  EXPECT_EQ(afterDelEmoji.markedText, "abc");
+  EXPECT_EQ(afterDelEmoji.cursorPosition, 2);
+}
+
+TEST(SessionControllerTest, CrossPlatformKeyTranslationWordJumpHomeEndForwardDeleteAndGuards) {
+  ensureCoreApplication();
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      std::vector<babel::fastpath::DictionaryEntry>{
+          {1, "我", "wo", "w", 5000.0, "wo"},
+          {2, "好", "hao", "h", 5000.0, "hao"},
+      },
+      babel::fastpath::EnglishWordList::fromWords({"today"})));
+
+  // 1) 三平台按键抽象翻译一致性（macOS / Windows / Linux）
+  using babel::session::ImeKey;
+  using babel::session::ImeModifier;
+  using babel::session::hasImeModifier;
+  using babel::session::translateLinuxKeyEvent;
+  using babel::session::translateMacOsKeyEvent;
+  using babel::session::translateWindowsKeyEvent;
+
+  const auto macWordLeft = translateMacOsKeyEvent(123, "", 1 << 19);         // Option + Left
+  const auto winWordLeft = translateWindowsKeyEvent(0x25u, "", 0x01u);       // MOD_ALT + VK_LEFT
+  const auto linWordLeft = translateLinuxKeyEvent(0xFF51u, "", 1u << 3);     // Mod1 + XK_Left
+  for (const auto &ev : {macWordLeft, winWordLeft, linWordLeft}) {
+    EXPECT_EQ(ev.key, ImeKey::Left);
+    EXPECT_TRUE(hasImeModifier(ev.modifiers, ImeModifier::Alt));
+  }
+
+  EXPECT_EQ(translateMacOsKeyEvent(117, "", 0).key, ImeKey::ForwardDelete);
+  EXPECT_EQ(translateWindowsKeyEvent(0x2Eu, "", 0).key, ImeKey::ForwardDelete);
+  EXPECT_EQ(translateLinuxKeyEvent(0xFFFFu, "", 0).key, ImeKey::ForwardDelete);
+  EXPECT_EQ(translateMacOsKeyEvent(115, "", 0).key, ImeKey::Home);
+  EXPECT_EQ(translateWindowsKeyEvent(0x24u, "", 0).key, ImeKey::Home);
+  EXPECT_EQ(translateLinuxKeyEvent(0xFF50u, "", 0).key, ImeKey::Home);
+  EXPECT_EQ(translateMacOsKeyEvent(119, "", 0).key, ImeKey::End);
+  EXPECT_EQ(translateWindowsKeyEvent(0x23u, "", 0).key, ImeKey::End);
+  EXPECT_EQ(translateLinuxKeyEvent(0xFF57u, "", 0).key, ImeKey::End);
+
+  // 2) 空闲态下全部导航/删除/组合键均透传宿主（consumed == false）
+  for (int keyCode : {123, 124, 115, 119, 117, 51}) {
+    EXPECT_FALSE(controller.handleImeKeyDown(keyCode, "", 0).consumed) << "idle keyCode=" << keyCode;
+  }
+  EXPECT_FALSE(controller.handleImeKeyDown(123, "", 1 << 19).consumed);
+  EXPECT_FALSE(controller.handleImeKeyDown(124, "", 1 << 19).consumed);
+
+  // 3) 组字态下 Option/Alt+Left/Right 按词跳转、Home/End、首尾钳位与 ForwardDelete
+  for (char ch : std::string("wo today hao")) {
+    controller.handleImeKeyDown(0, std::string(1, ch));
+  }
+  // Option+Left 连续按词跳：12 -> 9 (hao) -> 3 (today) -> 0 (wo) -> 0 (首部钳位)
+  EXPECT_EQ(controller.handleImeKeyDown(123, "", 1 << 19).cursorPosition, 9);
+  EXPECT_EQ(controller.handleImeKeyDown(123, "", 1 << 19).cursorPosition, 3);
+  EXPECT_EQ(controller.handleImeKeyDown(123, "", 1 << 19).cursorPosition, 0);
+  EXPECT_EQ(controller.handleImeKeyDown(123, "", 1 << 19).cursorPosition, 0);
+  EXPECT_EQ(controller.handleImeKeyDown(51, "", 0).cursorPosition, 0);  // 句首 Backspace 无操作不清空
+
+  // Option+Right 连续按词跳：0 -> 3 (today) -> 9 (hao) -> 12 (end) -> 12 (尾部钳位)
+  EXPECT_EQ(controller.handleImeKeyDown(124, "", 1 << 19).cursorPosition, 3);
+  EXPECT_EQ(controller.handleImeKeyDown(124, "", 1 << 19).cursorPosition, 9);
+  EXPECT_EQ(controller.handleImeKeyDown(124, "", 1 << 19).cursorPosition, 12);
+  EXPECT_EQ(controller.handleImeKeyDown(124, "", 0).cursorPosition, 12);
+  EXPECT_EQ(controller.handleImeKeyDown(117, "", 0).markedText, "wo today hao");  // 句尾 ForwardDelete 无操作
+
+  // Home 跳 0，ForwardDelete 向前删除 'w' -> "o today hao"，光标保持 0；End 跳 11
+  EXPECT_EQ(controller.handleImeKeyDown(115, "", 0).cursorPosition, 0);
+  const auto fwdDel = controller.handleImeKeyDown(117, "", 0);
+  EXPECT_EQ(fwdDel.markedText, "o today hao");
+  EXPECT_EQ(fwdDel.cursorPosition, 0);
+  EXPECT_EQ(controller.handleImeKeyDown(119, "", 0).cursorPosition, 11);
+
+  // Shift+方向键不崩且保持位置与文本
+  const auto shiftLeft = controller.handleImeKeyDown(123, "", 1 << 17);
+  EXPECT_TRUE(shiftLeft.consumed);
+  EXPECT_EQ(shiftLeft.cursorPosition, 11);
+  EXPECT_EQ(shiftLeft.markedText, "o today hao");
+
+  // 非导航 Option 快捷键（如 Option+Space）维持重置会话与透传
+  const auto optSpace = controller.handleImeKeyDown(49, " ", 1 << 19);
+  EXPECT_FALSE(optSpace.consumed);
+  EXPECT_TRUE(controller.composingPreeditText().isEmpty());
+
+  // 通过 Windows/Linux Delete (ForwardDelete) 删空最后一个字符：会话重置回 Idle
+  controller.handleImeKeyDown(0, "a");
+  controller.handleImeKeyDown(115, "", 0);  // Home -> cursor 0
+  const auto delLast = controller.handleImeKeyEvent(translateWindowsKeyEvent(0x2Eu, "", 0));
+  EXPECT_TRUE(delLast.consumed);
+  EXPECT_EQ(delLast.previewState, "Idle");
+  EXPECT_TRUE(delLast.markedText.empty());
 }

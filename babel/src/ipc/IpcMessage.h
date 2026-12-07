@@ -38,6 +38,7 @@ struct KeyDownResponsePayload {
   std::string previewState;             ///< 预览生成状态（Idle/Debouncing/Generating/Ready/Stale）
   std::string learningTip;              ///< 慢流英文学习提示（中/高配且开启开关时非空）
   std::string candidateHint;            ///< 纯字母词元三类词库零命中时的中性提醒文案（不可选中）
+  int cursorPosition = -1;              ///< markedText 内 UTF-16 光标偏移（-1 表示回退至末尾）
 };
 
 struct HelloResponsePayload {

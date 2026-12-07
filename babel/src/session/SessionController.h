@@ -18,6 +18,7 @@
 #include "babel/src/fastpath/XiaoheEncoder.h"
 #include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
+#include "babel/src/session/ImeKeyEvent.h"
 #include "babel/src/session/OutputPreviewTypes.h"
 #include "babel/src/slowpath/ModelCatalog.h"
 
@@ -176,8 +177,10 @@ class SessionController : public QObject {
   QString workbenchCommittedText() const { return m_workbenchCommittedText; }
   QStringList workbenchHistory() const { return m_workbenchHistory; }
 
-  /// 统一处理输入法按键事件（方案 A 统一空格分词混输，数字键主动选词）
+  /// 统一处理输入法按键事件（方案 A 统一空格分词混输，数字键/Tab 主动选词，支持句中光标移动与编辑）
   babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
+  /// 平台无关输入法按键处理入口（供 macOS / Windows / Linux 适配器统一复用）
+  babel::ipc::KeyDownResponsePayload handleImeKeyEvent(const ImeKeyEvent &event);
   /// 无状态导出当前 IMKit 整句组合态最新预览与候选快照（供 POLL_PREVIEW 异步刷新）
   babel::ipc::KeyDownResponsePayload pollImePreview() const;
 
@@ -320,8 +323,10 @@ class SessionController : public QObject {
   std::unique_ptr<babel::inject::ClipboardWriter> m_clipboardWriter;
   QTimer *m_pollTimer = nullptr;
 
-  // 统一输入法整句混合缓冲状态、词数组非破坏性纠偏状态与多页候选状态（工作台与 IMKit 共用）
+  // 统一输入法整句混合缓冲状态、句中 UTF-16 光标位置、词数组非破坏性纠偏状态与多页候选状态
   std::string m_imeComposingText;
+  int m_imeCursorPosition = 0;
+  QString m_lastSlowPathInput;
   std::vector<QString> m_overrideTokens;
   std::vector<QString> m_manualOverrides;
   QString m_debugPreviewText;
