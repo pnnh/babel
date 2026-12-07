@@ -81,6 +81,9 @@ ImeKeyEvent translateMacOsKeyEvent(int keyCode, const std::string &characters, i
     case 24:
       event.key = ImeKey::Equal;
       return event;
+    case 44:
+      event.key = ImeKey::Slash;
+      return event;
     default:
       break;
   }
@@ -146,6 +149,9 @@ ImeKeyEvent translateWindowsKeyEvent(unsigned int virtualKey, const std::string 
     case 0xBBu:  // VK_OEM_PLUS ('=')
       event.key = ImeKey::Equal;
       return event;
+    case 0xBFu:  // VK_OEM_2 ('/')
+      event.key = ImeKey::Slash;
+      return event;
     default:
       break;
   }
@@ -210,6 +216,9 @@ ImeKeyEvent translateLinuxKeyEvent(unsigned int keysym, const std::string &chara
       return event;
     case 0x003Du:  // XK_equal
       event.key = ImeKey::Equal;
+      return event;
+    case 0x002Fu:  // XK_slash
+      event.key = ImeKey::Slash;
       return event;
     default:
       break;

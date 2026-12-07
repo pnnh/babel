@@ -27,19 +27,32 @@ QtObject {
                 mainWindow.show()
                 mainWindow.raise()
                 mainWindow.requestActivate()
-                workbenchInput.forceActiveFocus()
+                if (!SessionController.settingsVisible) {
+                    workbenchInput.forceActiveFocus()
+                }
+            }
+            function onSettingsVisibleChanged() {
+                if (!SessionController.settingsVisible) {
+                    workbenchInput.forceActiveFocus()
+                }
             }
         }
 
-        Row {
+        // 主视图与独立设置页在同窗口内互斥切换，保留输入框草稿与状态
+        Item {
+            id: workbenchRoot
             anchors.fill: parent
             anchors.margins: 12
-            spacing: 12
+            visible: !SessionController.settingsVisible
 
-            // 左侧：内嵌混合输入测试台
+        Row {
+            anchors.fill: parent
+            spacing: SessionController.teachingTipVisible ? 12 : 0
+
+            // 左侧：混合输入测试台（教学提示未展开时占据全宽，展开时与右侧教学面板平分/按比例布局）
             Rectangle {
                 id: workbenchPane
-                width: (parent.width - 12) * 0.56
+                width: SessionController.teachingTipVisible ? (parent.width - 12) * 0.58 : parent.width
                 height: parent.height
                 color: "#26282e"
                 border.color: "#3c3f46"
@@ -55,6 +68,7 @@ QtObject {
                         width: parent.width
                         spacing: 8
                         Text {
+                            anchors.verticalCenter: parent.verticalCenter
                             text: "混合输入测试台"
                             color: "#ffffff"
                             font.pixelSize: 18
@@ -62,9 +76,33 @@ QtObject {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Enter 交英文 · Alt+Enter 交中文 · 空格分词 · 1–9/Tab 选词"
+                            text: "Enter 交英文 · Alt+Enter 交中文 · Alt+/ 教学 · 1–5/Tab 选词"
                             color: "#8e94a0"
                             font.pixelSize: 11
+                            elide: Text.ElideRight
+                            width: Math.max(40, parent.width - 196)
+                        }
+                        Rectangle {
+                            id: settingsGearButton
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 30
+                            height: 28
+                            radius: 6
+                            color: gearMouse.containsMouse ? "#3b414d" : "#2f333c"
+                            border.color: "#454a56"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "⚙"
+                                color: "#e5e7eb"
+                                font.pixelSize: 15
+                            }
+                            MouseArea {
+                                id: gearMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: SessionController.openSettings()
+                            }
                         }
                     }
 
@@ -82,7 +120,7 @@ QtObject {
                             anchors.top: parent.top
                             anchors.margins: 10
                             visible: workbenchInput.text.length === 0
-                            text: "试试输入：I today bu za xiang chi fan（1–9 选词，-/= 翻页，Enter 确认）"
+                            text: "试试输入：I today bu za xiang chi fan（1–5 选词，-/= 翻页，Enter 确认）"
                             color: "#666b75"
                             font.pixelSize: 13
                         }
@@ -146,6 +184,14 @@ QtObject {
                                     event.accepted = true
                                     return
                                 }
+                                const isAltSlash = ((event.modifiers & Qt.AltModifier) !== 0)
+                                                   && ((event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0)
+                                                   && (event.key === Qt.Key_Slash || event.text === "/" || event.text === "÷")
+                                if (isAltSlash) {
+                                    event.accepted = true
+                                    SessionController.toggleTeachingTip()
+                                    return
+                                }
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                     event.accepted = true
                                     const commitSecondaryChinese = (event.modifiers & Qt.AltModifier) !== 0
@@ -165,7 +211,7 @@ QtObject {
                                     SessionController.submitKeystrokes("", 0)
                                 } else if (SessionController.currentCandidates.length > 0
                                            && event.modifiers === Qt.NoModifier) {
-                                    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                                    if (event.key >= Qt.Key_1 && event.key <= Qt.Key_5) {
                                         const num = event.key - Qt.Key_0
                                         if (num <= SessionController.currentCandidates.length) {
                                             event.accepted = true
@@ -265,7 +311,7 @@ QtObject {
                             elide: Text.ElideRight
                             text: SessionController.candidateHintText.length > 0
                                   ? SessionController.candidateHintText
-                                  : "候选栏：输入字母实时提示英文与拼音候选（1–9 选词 · -/= 翻页 · Esc 收起）"
+                                  : "候选栏：输入字母实时提示英文与拼音候选（1–5 选词 · -/= 翻页 · Esc 收起）"
                         }
 
                         Flow {
@@ -364,7 +410,7 @@ QtObject {
                         }
                     }
 
-                    // 慢流标准英文主输出预览 + 中文核对提示
+                    // 慢流标准英文主输出预览 + 中文核对提示 + 🎓 按需教学开关
                     Column {
                         width: parent.width
                         spacing: 4
@@ -372,14 +418,41 @@ QtObject {
                             width: parent.width
                             spacing: 8
                             Text {
+                                anchors.verticalCenter: parent.verticalCenter
                                 text: "慢流 AI 标准英文译写"
                                 color: "#9aa3b2"
                                 font.pixelSize: 12
                             }
                             Text {
+                                anchors.verticalCenter: parent.verticalCenter
                                 text: "[" + SessionController.outputPreviewState + "]"
                                 color: SessionController.outputPreviewState === "Ready" ? "#7ee787" : "#ffcc66"
                                 font.pixelSize: 11
+                            }
+                            Rectangle {
+                                id: teachingCapButton
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: SessionController.canShowTeachingTip
+                                width: 54
+                                height: 22
+                                radius: 5
+                                color: SessionController.teachingTipVisible ? "#2d5ea8" : "#2f333c"
+                                border.color: SessionController.teachingTipVisible ? "#5c9dff" : "#4a5160"
+                                border.width: 1
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "🎓 教学"
+                                    color: "#ffffff"
+                                    font.pixelSize: 11
+                                    font.bold: SessionController.teachingTipVisible
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        SessionController.toggleTeachingTip()
+                                        workbenchInput.forceActiveFocus()
+                                    }
+                                }
                             }
                         }
                         Rectangle {
@@ -525,13 +598,128 @@ QtObject {
                 }
             }
 
-            // 右侧：常驻设置面板
-            SettingsPanel {
-                width: (parent.width - 12) * 0.44
+            // 右侧：按需教学提示面板（默认隐藏，点击 🎓 或按 Alt+/ 后展开）
+            Rectangle {
+                id: teachingPane
+                visible: SessionController.teachingTipVisible
+                width: visible ? (parent.width - 12) * 0.42 : 0
                 height: parent.height
-                embeddedMode: true
+                color: "#26282e"
+                border.color: "#3c3f46"
+                border.width: 1
                 radius: 8
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 10
+
+                    Row {
+                        width: parent.width
+                        spacing: 8
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "🎓 教学提示"
+                            color: "#ffffff"
+                            font.pixelSize: 16
+                            font.bold: true
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Alt+/ 开关"
+                            color: "#8e94a0"
+                            font.pixelSize: 11
+                            width: Math.max(40, parent.width - 150)
+                        }
+                        Rectangle {
+                            width: 48
+                            height: 24
+                            radius: 5
+                            color: "#3a3d45"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "收起"
+                                color: "#e5e7eb"
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    SessionController.closeTeachingTip()
+                                    workbenchInput.forceActiveFocus()
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: SessionController.isLowTierTeachingModel
+                        width: parent.width
+                        implicitHeight: lowTierNote.implicitHeight + 12
+                        color: "#2b281c"
+                        border.color: "#6b5a2b"
+                        border.width: 1
+                        radius: 6
+                        Text {
+                            id: lowTierNote
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            wrapMode: Text.WordWrap
+                            color: "#f2cc60"
+                            font.pixelSize: 11
+                            text: "当前为 3B 轻量模型，切换 7B/14B 模型可获得更佳教学解析"
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: Math.max(120, parent.height - y - 4)
+                        color: "#1c1e22"
+                        border.color: "#2e313a"
+                        border.width: 1
+                        radius: 6
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            clip: true
+                            contentWidth: width
+                            contentHeight: teachingBodyText.implicitHeight
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Text {
+                                id: teachingBodyText
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: 13
+                                lineHeight: 1.4
+                                color: SessionController.teachingTipState === "Error" ? "#f09090" : "#e5e7eb"
+                                text: {
+                                    if (SessionController.teachingTipState === "Generating") {
+                                        return "正在生成教学提示…"
+                                    }
+                                    if (SessionController.teachingTipState === "Error") {
+                                        return "暂无法生成教学提示，请检查模型后重试。"
+                                    }
+                                    return SessionController.teachingTipText.length > 0
+                                           ? SessionController.teachingTipText
+                                           : "点击 🎓 或按 Alt+/ 获取针对本句的语法与词汇解析。"
+                                }
+                            }
+                        }
+                    }
+                }
             }
+        }
+        } // workbenchRoot
+
+        // 独立内置模型设置视图（点击右上角 ⚙️ 进入，点击“返回”回到工作台）
+        SettingsPanel {
+            anchors.fill: parent
+            anchors.margins: 12
+            visible: SessionController.settingsVisible
+            embeddedMode: false
+            radius: 8
         }
     }
 }

@@ -14,8 +14,10 @@ public class BabelInputController: IMKInputController {
         previewPollTimer = nil
     }
 
-    private func startOrUpdatePreviewPolling(previewState: String) {
-        let needsPolling = hasMarkedText && (previewState == "Debouncing" || previewState == "Generating" || previewState == "Stale")
+    private func startOrUpdatePreviewPolling(previewState: String, teachingState: String) {
+        let needsPolling = hasMarkedText &&
+            (previewState == "Debouncing" || previewState == "Generating" || previewState == "Stale" ||
+             teachingState == "Generating")
         if !needsPolling {
             stopPreviewPolling()
             return
@@ -31,6 +33,35 @@ public class BabelInputController: IMKInputController {
         }
     }
 
+    private func renderPanel(from result: KeyDownResult, cursorRect: NSRect) {
+        MainActor.assumeIsolated {
+            CandidatePanel.shared.update(
+                previewText: result.previewText,
+                previewState: result.previewState,
+                learningTip: result.learningTip,
+                candidates: result.candidates,
+                candidateHint: result.candidateHint,
+                pageIndex: result.pageIndex,
+                totalPages: result.totalPages,
+                teachingTip: result.teachingTip,
+                teachingState: result.teachingState,
+                teachingVisible: result.teachingVisible,
+                cursorRect: cursorRect
+            )
+        }
+    }
+
+    private func handleTeachingCapClicked() {
+        guard hasMarkedText, let result = ipcClient.requestTeachingTip() else {
+            return
+        }
+        guard result.action == "UPDATE_PREEDIT", !result.markedText.isEmpty else {
+            return
+        }
+        renderPanel(from: result, cursorRect: lastCursorRect)
+        startOrUpdatePreviewPolling(previewState: result.previewState, teachingState: result.teachingState)
+    }
+
     @objc private func handlePreviewPollTimer(_ timer: Timer) {
         guard hasMarkedText else {
             stopPreviewPolling()
@@ -44,20 +75,9 @@ public class BabelInputController: IMKInputController {
             stopPreviewPolling()
             return
         }
-        let cursor = lastCursorRect
-        MainActor.assumeIsolated {
-            CandidatePanel.shared.update(
-                previewText: polled.previewText,
-                previewState: polled.previewState,
-                learningTip: polled.learningTip,
-                candidates: polled.candidates,
-                candidateHint: polled.candidateHint,
-                pageIndex: polled.pageIndex,
-                totalPages: polled.totalPages,
-                cursorRect: cursor
-            )
-        }
-        if polled.previewState != "Debouncing" && polled.previewState != "Generating" && polled.previewState != "Stale" {
+        renderPanel(from: polled, cursorRect: lastCursorRect)
+        if polled.previewState != "Debouncing" && polled.previewState != "Generating" && polled.previewState != "Stale"
+            && polled.teachingState != "Generating" {
             stopPreviewPolling()
         }
     }
@@ -99,12 +119,12 @@ public class BabelInputController: IMKInputController {
         let keyCode = Int(event.keyCode)
 
         // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传；
-        // 例外：预编辑态下仅按 Option+←/→（按词跳转）或 Option+Enter（提交中文核对句）且无 Command/Control 时放行给后端
+        // 例外：预编辑态下仅按 Option+←/→（按词跳转）、Option+Enter（提交中文核对句）或 Option+/（教学提示）且无 Command/Control 时放行给后端
         let unsupportedMods = event.modifierFlags.intersection([.command, .control, .option])
         let isComposingAltShortcut = hasMarkedText
             && event.modifierFlags.intersection([.command, .control]).isEmpty
             && event.modifierFlags.contains(.option)
-            && (keyCode == 123 || keyCode == 124 || keyCode == 36 || keyCode == 76)
+            && (keyCode == 123 || keyCode == 124 || keyCode == 36 || keyCode == 76 || keyCode == 44)
         if !unsupportedMods.isEmpty && !isComposingAltShortcut {
             clearClientMarkedText(client)
             MainActor.assumeIsolated {
@@ -170,19 +190,8 @@ public class BabelInputController: IMKInputController {
                     var lineHeightRect = NSRect.zero
                     _ = activeClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineHeightRect)
                     lastCursorRect = lineHeightRect
-                    MainActor.assumeIsolated {
-                        CandidatePanel.shared.update(
-                            previewText: result.previewText,
-                            previewState: result.previewState,
-                            learningTip: result.learningTip,
-                            candidates: result.candidates,
-                            candidateHint: result.candidateHint,
-                            pageIndex: result.pageIndex,
-                            totalPages: result.totalPages,
-                            cursorRect: lineHeightRect
-                        )
-                    }
-                    startOrUpdatePreviewPolling(previewState: result.previewState)
+                    renderPanel(from: result, cursorRect: lineHeightRect)
+                    startOrUpdatePreviewPolling(previewState: result.previewState, teachingState: result.teachingState)
                 }
             }
         } else if result.action == "COMMIT_TEXT" {
@@ -206,6 +215,11 @@ public class BabelInputController: IMKInputController {
         }
         BabelLogger.lifecycle.info("activateServer called")
         _ = ipcClient.connectIfNeeded()
+        MainActor.assumeIsolated {
+            CandidatePanel.shared.onTeachingCapClicked = { [weak self] in
+                self?.handleTeachingCapClicked()
+            }
+        }
     }
 
     override public func deactivateServer(_ sender: Any!) {

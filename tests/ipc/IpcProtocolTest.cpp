@@ -35,7 +35,7 @@ std::vector<DictionaryEntry> makeImeTestDictionary() {
   entries.push_back({0, "卧", "wo", "w", 60.0});
   entries.push_back({0, "你", "ni", "n", 150.0});
   entries.push_back({0, "你好", "nihao", "nh", 180.0});
-  // 为 "hao" 构造 12 个候选以触发多页翻页（每页 9 项）
+  // 为 "hao" 构造 12 个候选以触发多页翻页（每页 5 项）
   const std::vector<std::string> haoChars = {
       "好", "号", "豪", "毫", "耗", "浩", "昊", "皓", "郝", "壕", "嚎", "镐",
   };
@@ -139,10 +139,19 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversUnifiedSele
   EXPECT_EQ(r3.previewText, "hao");
   EXPECT_TRUE(r3.candidateHint.empty());
   EXPECT_EQ(r3.pageIndex, 0);
-  EXPECT_GE(r3.totalPages, 2);
-  ASSERT_EQ(r3.candidates.size(), 9u);
+  EXPECT_GE(r3.totalPages, 3);
+  ASSERT_EQ(r3.candidates.size(), 5u);
   EXPECT_EQ(r3.candidates[0], "hao 好");
   EXPECT_EQ(r3.candidates[1], "hao 号");
+
+  // 超过单页 5 项上限的按键 '6' 不得误选词，按普通字符录入后退格恢复 "hao"
+  const auto ignoreSixth = server.handleKeyDown(22, "6");
+  EXPECT_TRUE(ignoreSixth.consumed);
+  EXPECT_EQ(ignoreSixth.markedText, "hao6");
+  EXPECT_NE(ignoreSixth.previewText, "浩");
+  const auto restoreHao = server.handleKeyDown(51, "");
+  EXPECT_EQ(restoreHao.markedText, "hao");
+  EXPECT_EQ(restoreHao.candidates.size(), 5u);
 
   // 翻页 '=' 到下一页，再 '-' 返回首页
   const auto nextPage = server.handleKeyDown(24, "=");
@@ -320,7 +329,7 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   EXPECT_EQ(active.markedText, "hao");
   EXPECT_EQ(active.previewText, "hao");
   EXPECT_EQ(active.previewState, "Idle");
-  ASSERT_EQ(active.candidates.size(), 9u);
+  ASSERT_EQ(active.candidates.size(), 5u);
   EXPECT_EQ(active.candidates[0], "hao 好");
 
   const auto msg = IpcMessage::makeKeyDownResponse(7, active, MessageType::PollPreview);
@@ -419,4 +428,61 @@ TEST(IpcProtocolTest, KeyDownResponsePayloadSerializesCursorPositionAndDefaultsT
   const QJsonDocument defDoc = QJsonDocument::fromJson(QByteArray::fromStdString(extractedDef->rawPayloadJson));
   ASSERT_TRUE(defDoc.isObject());
   EXPECT_EQ(defDoc.object().value(QStringLiteral("cursorPosition")).toInt(-99), -1);
+}
+
+TEST(IpcProtocolTest, RequestTeachingTipSerializesFieldsAndEnforcesReadyGuardOverIme) {
+  // 1) KeyDownResponsePayload 序列化新增教学字段与 REQUEST_TEACHING_TIP 类型往返
+  KeyDownResponsePayload teachingPayload;
+  teachingPayload.consumed = true;
+  teachingPayload.action = "UPDATE_PREEDIT";
+  teachingPayload.markedText = "an system";
+  teachingPayload.teachingTip = "1. 冠词：an 改为 a";
+  teachingPayload.teachingState = "Ready";
+  teachingPayload.teachingVisible = true;
+
+  const IpcMessage encoded = IpcMessage::makeKeyDownResponse(401, teachingPayload, MessageType::RequestTeachingTip);
+  std::vector<uint8_t> frame = encoded.serialize();
+  const auto extracted = tryExtractFrame(frame);
+  ASSERT_TRUE(extracted.has_value());
+  EXPECT_EQ(extracted->type, MessageType::RequestTeachingTip);
+
+  const QJsonObject obj = QJsonDocument::fromJson(QByteArray::fromStdString(extracted->rawPayloadJson)).object();
+  EXPECT_EQ(obj.value(QStringLiteral("teachingTip")).toString(), QStringLiteral("1. 冠词：an 改为 a"));
+  EXPECT_EQ(obj.value(QStringLiteral("teachingState")).toString(), QStringLiteral("Ready"));
+  EXPECT_TRUE(obj.value(QStringLiteral("teachingVisible")).toBool(false));
+
+  // 2) IMKit 会话未就绪时 Option+/ 无效（消费按键且不泄露 ÷，不中断预编辑）；闲置态透传
+  babel::session::SessionController controller;
+  controller.setFastCorrector(std::make_unique<FastCorrector>(makeImeTestDictionary()));
+  UnixDomainSocketServer server(&controller);
+
+  // 闲置态 Option+/ -> 不消费，透传宿主
+  const auto idleAltSlash = server.handleKeyDown(44, "÷", 1 << 19);
+  EXPECT_FALSE(idleAltSlash.consumed);
+  EXPECT_EQ(idleAltSlash.action, "NONE");
+
+  // 预编辑但慢流未就绪 -> Option+/ 与 REQUEST_TEACHING_TIP 均不展开空教学面板
+  server.handleKeyDown(4, "h");
+  const auto notReadySlash = server.handleKeyDown(44, "÷", 1 << 19);
+  EXPECT_TRUE(notReadySlash.consumed);
+  EXPECT_EQ(notReadySlash.markedText, "h");
+  EXPECT_FALSE(notReadySlash.teachingVisible);
+  EXPECT_EQ(notReadySlash.teachingState, "Idle");
+
+  const auto notReadyReq = server.requestTeachingTip();
+  EXPECT_FALSE(notReadyReq.teachingVisible);
+
+  // 3) 慢流 Ready 后，Option+/ 与 REQUEST_TEACHING_TIP 可正常展开与关闭教学栏
+  controller.setTeachingTipGeneratorForTest(
+      [](const QString &, const QString &, const QString &, const std::atomic<bool> *) {
+        return QStringLiteral("1. 纠错原因：示例教学解析。");
+      });
+  controller.setReadyPreviewForTest(QStringLiteral("h"), QStringLiteral("Hello."), QStringLiteral("你好。"));
+  const auto openedByReq = server.requestTeachingTip();
+  EXPECT_TRUE(openedByReq.teachingVisible);
+
+  // 再次按 Option+/ 收起右栏
+  const auto closedByKey = server.handleKeyDown(44, "÷", 1 << 19);
+  EXPECT_TRUE(closedByKey.consumed);
+  EXPECT_FALSE(closedByKey.teachingVisible);
 }

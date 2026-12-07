@@ -21,6 +21,8 @@ std::string messageTypeToString(MessageType type) {
       return "COMMIT";
     case MessageType::Heartbeat:
       return "HEARTBEAT";
+    case MessageType::RequestTeachingTip:
+      return "REQUEST_TEACHING_TIP";
     default:
       return "UNKNOWN";
   }
@@ -33,6 +35,7 @@ MessageType stringToMessageType(const std::string &str) {
   if (str == "RESET") return MessageType::Reset;
   if (str == "COMMIT") return MessageType::Commit;
   if (str == "HEARTBEAT") return MessageType::Heartbeat;
+  if (str == "REQUEST_TEACHING_TIP") return MessageType::RequestTeachingTip;
   return MessageType::Unknown;
 }
 
@@ -112,6 +115,9 @@ IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePa
   obj[QStringLiteral("learningTip")] = QString::fromStdString(payload.learningTip);
   obj[QStringLiteral("candidateHint")] = QString::fromStdString(payload.candidateHint);
   obj[QStringLiteral("cursorPosition")] = payload.cursorPosition;
+  obj[QStringLiteral("teachingTip")] = QString::fromStdString(payload.teachingTip);
+  obj[QStringLiteral("teachingState")] = QString::fromStdString(payload.teachingState);
+  obj[QStringLiteral("teachingVisible")] = payload.teachingVisible;
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;

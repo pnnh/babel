@@ -14,7 +14,8 @@ enum class MessageType {
   PollPreview,
   Reset,
   Commit,
-  Heartbeat
+  Heartbeat,
+  RequestTeachingTip
 };
 
 std::string messageTypeToString(MessageType type);
@@ -31,14 +32,17 @@ struct KeyDownResponsePayload {
   std::string action;  // "NONE", "UPDATE_PREEDIT", "COMMIT_TEXT"
   std::string markedText;
   std::string commitText;
-  std::vector<std::string> candidates;  ///< 当前页候选词列表（最多 9 项，对应 1~9）
+  std::vector<std::string> candidates;  ///< 当前页候选词列表（最多 5 项，对应 1~5）
   int pageIndex = 0;                    ///< 当前页码（从 0 开始）
   int totalPages = 0;                   ///< 总页数
-  std::string previewText;              ///< 整句实时中文预览（快流规整或慢流 AI 译写）
+  std::string previewText;              ///< 整句实时英文主输出（快流规整或慢流 AI 译写）
   std::string previewState;             ///< 预览生成状态（Idle/Debouncing/Generating/Ready/Stale）
-  std::string learningTip;              ///< 慢流英文学习提示（中/高配且开启开关时非空）
+  std::string learningTip;              ///< 慢流简短中文语义核对句（开启开关时非空）
   std::string candidateHint;            ///< 纯字母词元三类词库零命中时的中性提醒文案（不可选中）
   int cursorPosition = -1;              ///< markedText 内 UTF-16 光标偏移（-1 表示回退至末尾）
+  std::string teachingTip;              ///< 按需生成的简体中文教学解析正文
+  std::string teachingState = "Idle";   ///< 教学提示状态（Idle/Generating/Ready/Error）
+  bool teachingVisible = false;         ///< 系统输入法浮窗右下教学提示栏是否展开
 };
 
 struct HelloResponsePayload {

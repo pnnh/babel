@@ -148,3 +148,35 @@ TEST(LlmEngineGenerateTest, GenerateStopsEarlyOnCancellationFlagAndRecoversForNe
   EXPECT_FALSE(nextOut.isEmpty());
   EXPECT_TRUE(nextOut.contains(QStringLiteral("letter"), Qt::CaseInsensitive)) << "out=" << nextOut.toStdString();
 }
+
+TEST(LlmEngineGenerateTest, GenerateTeachingTipHandlesUnavailableCancelledAndRealModel) {
+  QCoreApplication::setApplicationName(QStringLiteral("Babel"));
+
+  // 无模型实例安全返回空字符串
+  babel::slowpath::LlmEngine missingEngine(std::filesystem::path("/nonexistent/missing-model.gguf"));
+  EXPECT_FALSE(missingEngine.modelAvailable());
+  EXPECT_TRUE(missingEngine
+                  .generateTeachingTip(QStringLiteral("an system"), QStringLiteral("A system."),
+                                       QStringLiteral("一个系统。"))
+                  .isEmpty());
+
+  const auto modelPath = babel::slowpath::ModelPaths::conventionalModelFilePath();
+  babel::slowpath::LlmEngine engine(modelPath);
+  if (!engine.modelAvailable()) {
+    GTEST_SKIP() << "本地未放置真实模型文件，跳过真实教学提示推理验证。";
+  }
+
+  std::atomic<bool> preCancelled{true};
+  EXPECT_TRUE(engine
+                  .generateTeachingTip(QStringLiteral("I want to develop an system level Input Method Project."),
+                                       QStringLiteral("I want to develop a system-level Input Method Project."),
+                                       QStringLiteral("我想开发一个系统级输入法项目。"), &preCancelled)
+                  .isEmpty());
+
+  std::atomic<bool> active{false};
+  const QString tip = engine.generateTeachingTip(
+      QStringLiteral("I want to develop an system level Input Method Project."),
+      QStringLiteral("I want to develop a system-level Input Method Project."),
+      QStringLiteral("我想开发一个系统级输入法项目。"), &active);
+  EXPECT_FALSE(tip.isEmpty());
+}

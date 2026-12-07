@@ -23,6 +23,14 @@ enum class GenerationState {
   Stale,
 };
 
+/// 按需教学提示面板状态（024-ui-redesign-and-teaching-panel）
+enum class TeachingTipState {
+  Idle,        ///< 空闲或未展开
+  Generating,  ///< 后台异步推理中
+  Ready,       ///< 本句教学解析已就绪
+  Error,       ///< 推理异常或返回为空
+};
+
 /// 慢流本地大语言模型基于规整化候选文本生成的标准中文译写结果（data-model.md §3，FR-004）。
 /// 是用户确认后成为最终上屏内容的来源。
 struct StandardOutputPreview {

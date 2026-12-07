@@ -504,24 +504,33 @@ TEST(SessionControllerTest, CandidatePaginationMinusEqualsAndTwoStageEscapeWork)
 
   controller.submitKeystrokes(QStringLiteral("za"), 2);
   EXPECT_EQ(controller.currentCandidatePage(), 0);
-  EXPECT_EQ(controller.totalCandidatePages(), 2);
+  EXPECT_EQ(controller.totalCandidatePages(), 3);
   EXPECT_FALSE(controller.hasPreviousCandidatePage());
   EXPECT_TRUE(controller.hasNextCandidatePage());
-  ASSERT_EQ(controller.currentCandidates().size(), 9);
+  ASSERT_EQ(controller.currentCandidates().size(), 5);
   EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "za 杂");
 
-  // 翻到第 2 页并验证边界保护（12 个精确 "za" 单字 + 1 个前缀 "zai 在" 共 13 项，第 2 页 4 项）
+  // 翻到第 2 页（索引 1）与第 3 页（索引 2）并验证 5 项分页及边界保护（共 13 项：5 + 5 + 3）
   controller.nextCandidatePage();
   EXPECT_EQ(controller.currentCandidatePage(), 1);
   EXPECT_TRUE(controller.hasPreviousCandidatePage());
+  EXPECT_TRUE(controller.hasNextCandidatePage());
+  ASSERT_EQ(controller.currentCandidates().size(), 5);
+  EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "za 匝");
+
+  controller.nextCandidatePage();
+  EXPECT_EQ(controller.currentCandidatePage(), 2);
+  EXPECT_TRUE(controller.hasPreviousCandidatePage());
   EXPECT_FALSE(controller.hasNextCandidatePage());
-  ASSERT_EQ(controller.currentCandidates().size(), 4);
-  EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "za 桚");
-  EXPECT_EQ(controller.currentCandidates()[3].toMap().value(QStringLiteral("text")).toString().toStdString(), "zai 在");
+  ASSERT_EQ(controller.currentCandidates().size(), 3);
+  EXPECT_EQ(controller.currentCandidates()[0].toMap().value(QStringLiteral("text")).toString().toStdString(), "za 鉔");
+  EXPECT_EQ(controller.currentCandidates()[2].toMap().value(QStringLiteral("text")).toString().toStdString(), "zai 在");
 
   controller.nextCandidatePage();  // 越界保护
-  EXPECT_EQ(controller.currentCandidatePage(), 1);
+  EXPECT_EQ(controller.currentCandidatePage(), 2);
 
+  controller.previousCandidatePage();
+  EXPECT_EQ(controller.currentCandidatePage(), 1);
   controller.previousCandidatePage();
   EXPECT_EQ(controller.currentCandidatePage(), 0);
 
@@ -1434,4 +1443,103 @@ TEST(SessionControllerTest, EnglishPrimaryEnterAndAltEnterCommitWithFallbackAndS
   QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   EXPECT_TRUE(controller.outputPreviewText().isEmpty());
   EXPECT_FALSE(controller.learningTipVisible());
+}
+
+TEST(SessionControllerTest, TeachingTipStateMachineCachingCancellationAndLowTierHint) {
+  ensureCoreApplication();
+  using babel::session::ImeKey;
+  using babel::session::ImeModifier;
+  using babel::session::translateLinuxKeyEvent;
+  using babel::session::translateMacOsKeyEvent;
+  using babel::session::translateWindowsKeyEvent;
+
+  // 1) 三平台 Alt+/ 键码统一映射至 ImeKey::Slash + ImeModifier::Alt，同时普通 '/' 与 '?' 保持可用
+  const auto macAltSlash = translateMacOsKeyEvent(44, "÷", 1 << 19);
+  EXPECT_EQ(macAltSlash.key, ImeKey::Slash);
+  EXPECT_TRUE(babel::session::hasImeModifier(macAltSlash.modifiers, ImeModifier::Alt));
+
+  const auto winAltSlash = translateWindowsKeyEvent(0xBFu, "/", 0x01u);
+  EXPECT_EQ(winAltSlash.key, ImeKey::Slash);
+  EXPECT_TRUE(babel::session::hasImeModifier(winAltSlash.modifiers, ImeModifier::Alt));
+
+  const auto linuxAltSlash = translateLinuxKeyEvent(0x002Fu, "/", 1u << 3);
+  EXPECT_EQ(linuxAltSlash.key, ImeKey::Slash);
+  EXPECT_TRUE(babel::session::hasImeModifier(linuxAltSlash.modifiers, ImeModifier::Alt));
+
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
+  // 2) 未就绪（canShowTeachingTip == false）时 toggleTeachingTip() 必须为 no-op
+  EXPECT_FALSE(controller.canShowTeachingTip());
+  EXPECT_FALSE(controller.teachingTipVisible());
+  controller.toggleTeachingTip();
+  EXPECT_FALSE(controller.teachingTipVisible());
+  EXPECT_EQ(controller.teachingTipState(), QStringLiteral("Idle"));
+
+  // 3) 注入可控延迟的测试生成器，验证 3B 低配档位识别、异步生成、收起后同草稿缓存复用
+  std::atomic<int> callCount{0};
+  std::atomic<bool> observedCancelled{false};
+  controller.setTeachingTipGeneratorForTest(
+      [&](const QString &raw, const QString &en, const QString &, const std::atomic<bool> *cancelFlag) {
+        const int runIdx = ++callCount;
+        if (runIdx == 1) {
+          return QStringLiteral("1. 冠词：an system 改为 a system（%1 -> %2）").arg(raw, en);
+        }
+        for (int i = 0; i < 40; ++i) {
+          if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+            observedCancelled.store(true, std::memory_order_release);
+            return QString();
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return QStringLiteral("SHOULD_BE_DISCARDED");
+      });
+
+  controller.setReadyPreviewForTest(QStringLiteral("an system method"), QStringLiteral("A system method."),
+                                   QStringLiteral("一个系统方法。"),
+                                   QStringLiteral("qwen2.5-3b-instruct-q4_k_m.gguf"));
+  EXPECT_TRUE(controller.canShowTeachingTip());
+  EXPECT_TRUE(controller.isLowTierTeachingModel());
+  EXPECT_FALSE(controller.teachingTipVisible());
+
+  controller.toggleTeachingTip();
+  EXPECT_TRUE(controller.teachingTipVisible());
+  ASSERT_TRUE(pumpEventsUntil(
+      [&controller]() { return controller.teachingTipState() == QStringLiteral("Ready"); },
+      std::chrono::seconds(5)));
+  EXPECT_TRUE(controller.teachingTipText().contains(QStringLiteral("a system")));
+  EXPECT_EQ(callCount.load(), 1);
+
+  // 再次按 Alt+/ / toggleTeachingTip() 关闭，再打开同一草稿应直接复用缓存不再调用生成器
+  controller.toggleTeachingTip();
+  EXPECT_FALSE(controller.teachingTipVisible());
+  controller.toggleTeachingTip();
+  EXPECT_TRUE(controller.teachingTipVisible());
+  EXPECT_EQ(controller.teachingTipState(), QStringLiteral("Ready"));
+  EXPECT_EQ(callCount.load(), 1);
+
+  // 4) 新会话触发教学提示生成途中继续键入新内容 -> 立即置位 cancelFlag 并丢弃过期输出
+  controller.setReadyPreviewForTest(QStringLiteral("he go school"), QStringLiteral("He goes to school."),
+                                   QStringLiteral("他去上学。"),
+                                   QStringLiteral("qwen2.5-7b-instruct-q4_k_m.gguf"));
+  EXPECT_FALSE(controller.isLowTierTeachingModel());
+  controller.toggleTeachingTip();
+  EXPECT_TRUE(controller.teachingTipVisible());
+  EXPECT_EQ(controller.teachingTipState(), QStringLiteral("Generating"));
+
+  controller.submitKeystrokes(QStringLiteral("he go school now"), 16);
+  EXPECT_FALSE(controller.teachingTipVisible());
+  EXPECT_EQ(controller.teachingTipState(), QStringLiteral("Idle"));
+  EXPECT_TRUE(controller.teachingTipText().isEmpty());
+  ASSERT_TRUE(pumpEventsUntil([&observedCancelled]() { return observedCancelled.load(std::memory_order_acquire); },
+                              std::chrono::seconds(3)));
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  EXPECT_TRUE(controller.teachingTipText().isEmpty());
+  EXPECT_FALSE(controller.teachingTipVisible());
+
+  // 5) IMKit 预编辑态普通 '/' 字符可正常录入
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "a");
+  const auto slashInsert = controller.handleImeKeyDown(44, "/", 0);
+  EXPECT_TRUE(slashInsert.consumed);
+  EXPECT_EQ(slashInsert.markedText, "a/");
 }

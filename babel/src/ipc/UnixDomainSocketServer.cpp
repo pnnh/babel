@@ -152,6 +152,14 @@ KeyDownResponsePayload UnixDomainSocketServer::pollPreview() const {
   return m_sessionController->pollImePreview();
 }
 
+KeyDownResponsePayload UnixDomainSocketServer::requestTeachingTip() {
+  if (!m_sessionController) {
+    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
+  }
+  m_sessionController->toggleTeachingTip();
+  return m_sessionController->pollImePreview();
+}
+
 void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessage &msg) {
   if (!socket || socket->state() != QLocalSocket::ConnectedState) {
     spdlog::warn("[UnixDomainSocketServer] Drop message seq={} because socket is not connected", msg.seq);
@@ -191,6 +199,19 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
     socket->flush();
     spdlog::debug("[UnixDomainSocketServer] POLL_PREVIEW seq={} -> action={} previewState={} written={}B", msg.seq,
                   previewResp.action, previewResp.previewState, written);
+    return;
+  }
+
+  if (msg.type == MessageType::RequestTeachingTip) {
+    const KeyDownResponsePayload tipResp = requestTeachingTip();
+    const IpcMessage resp = IpcMessage::makeKeyDownResponse(msg.seq, tipResp, MessageType::RequestTeachingTip);
+    const auto frame = resp.serialize();
+    const qint64 written =
+        socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
+    socket->flush();
+    spdlog::debug(
+        "[UnixDomainSocketServer] REQUEST_TEACHING_TIP seq={} -> teachingVisible={} teachingState={} written={}B",
+        msg.seq, tipResp.teachingVisible, tipResp.teachingState, written);
     return;
   }
 

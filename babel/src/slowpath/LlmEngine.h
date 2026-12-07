@@ -30,6 +30,11 @@ class LlmEngine {
   QString generate(const QString &normalizedInput, bool includeLearningTip = false,
                    const std::atomic<bool> *cancelFlag = nullptr) const;
 
+  /// 按需生成精炼简体中文教学解析（纠错原因、拼音/混输词汇映射、地道表达建议）。
+  /// 复用单模型与 `m_generateMutex`，支持协作式取消；未加载或取消时返回空字符串。
+  QString generateTeachingTip(const QString &rawDraft, const QString &englishOutput, const QString &chineseGloss,
+                              const std::atomic<bool> *cancelFlag = nullptr) const;
+
  private:
   void tryLoadModel();
   void releaseModel();

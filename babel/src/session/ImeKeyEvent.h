@@ -19,6 +19,7 @@ enum class ImeKey {
   Tab,
   Minus,
   Equal,
+  Slash,
   Printable,
 };
 

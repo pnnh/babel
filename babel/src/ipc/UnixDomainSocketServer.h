@@ -48,6 +48,9 @@ class UnixDomainSocketServer : public QObject {
   /// 重置当前拼音组合会话（委托给 SessionController）
   void resetSession();
 
+  /// 切换按需教学提示面板并返回最新整句快照（委托给 SessionController）
+  KeyDownResponsePayload requestTeachingTip();
+
  private slots:
   void handleNewConnection();
   void handleClientReadyRead();

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -89,9 +90,15 @@ class SessionController : public QObject {
                  NOTIFY inputSchemesChanged)
   Q_PROPERTY(bool gwoyeuSchemeEnabled READ gwoyeuSchemeEnabled WRITE setGwoyeuSchemeEnabled
                  NOTIFY inputSchemesChanged)
+  // 024-ui-redesign-and-teaching-panel：按需教学提示状态与显隐控制
+  Q_PROPERTY(bool canShowTeachingTip READ canShowTeachingTip NOTIFY outputPreviewStateChanged)
+  Q_PROPERTY(bool teachingTipVisible READ teachingTipVisible NOTIFY teachingTipStateChanged)
+  Q_PROPERTY(QString teachingTipState READ teachingTipState NOTIFY teachingTipStateChanged)
+  Q_PROPERTY(QString teachingTipText READ teachingTipText NOTIFY teachingTipTextChanged)
+  Q_PROPERTY(bool isLowTierTeachingModel READ isLowTierTeachingModel NOTIFY currentModelNameChanged)
 
  public:
-  static constexpr int kImeCandidatePageSize = 9;
+  static constexpr int kImeCandidatePageSize = 5;
 
   explicit SessionController(QObject *parent = nullptr);
   ~SessionController() override;
@@ -157,7 +164,20 @@ class SessionController : public QObject {
   /// 供测试初始化直连 `onSlowPathTriggered` 的防抖调度器（不启动后台定时器）。
   void enableSlowPathTriggering(int debounceWindowMs = 0);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
+  using TeachingTipGeneratorFn = std::function<QString(const QString &, const QString &, const QString &,
+                                                       const std::atomic<bool> *)>;
+  /// 供测试注入按需教学提示生成替身（支持模拟异步延迟与协作取消）。
+  void setTeachingTipGeneratorForTest(TeachingTipGeneratorFn generator);
+  /// 供单元测试直接设置已就绪的慢流输出快照（无需真实 GGUF 模型文件即可测试教学提示状态机）。
+  void setReadyPreviewForTest(const QString &rawDraft, const QString &englishOutput,
+                              const QString &chineseGloss = QString(), const QString &modelFileName = QString());
   void setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer);
+
+  bool canShowTeachingTip() const;
+  bool teachingTipVisible() const { return m_teachingTipVisible; }
+  QString teachingTipState() const;
+  QString teachingTipText() const { return m_teachingTipText; }
+  bool isLowTierTeachingModel() const;
 
   std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector() const { return m_fastCorrector; }
 
@@ -218,6 +238,10 @@ class SessionController : public QObject {
   Q_INVOKABLE void switchModel(const QString &filePath);
   /// 015-context-statistical-reranking：一键清空全部个人选词记忆并立即恢复冷启动候选排序。
   Q_INVOKABLE void clearUserLexiconMemory();
+  /// 024-ui-redesign-and-teaching-panel：切换按需教学提示面板（慢流未就绪时为 no-op）。
+  Q_INVOKABLE void toggleTeachingTip();
+  /// 024-ui-redesign-and-teaching-panel：收起教学提示面板（生成中则中止后台任务）。
+  Q_INVOKABLE void closeTeachingTip();
 
   /// 周期性检查 DebounceScheduler 是否应触发慢流生成（由 bootstrapPlatformDefaults()
   /// 启动的轮询定时器驱动，默认构造不自动启动）。
@@ -265,12 +289,18 @@ class SessionController : public QObject {
   void neuralRerankerStateChanged();
   /// 018-multi-scheme-compact-dict：任一中文输入方案开关或自动转写开关变化时发出
   void inputSchemesChanged();
+  /// 024-ui-redesign-and-teaching-panel：教学提示显隐或生命周期状态变化时发出
+  void teachingTipStateChanged();
+  /// 024-ui-redesign-and-teaching-panel：教学提示正文变更时发出
+  void teachingTipTextChanged();
 
  private:
   void clearImeBuffersOnly();
   void syncImeComposingPipeline();
   std::string resolveCurrentImePreviewText(bool commitSecondaryChinese = false) const;
   void cancelInFlightSlowPath();
+  void cancelInFlightTeachingTip();
+  void invalidateTeachingTip();
   const babel::fastpath::PinyinLatticeCell *anchoredCell() const;
   const babel::fastpath::PinyinLatticeCell *activeCandidateCell() const;
   void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
@@ -334,6 +364,13 @@ class SessionController : public QObject {
   QString m_lastSlowPathInput;
   std::uint64_t m_slowPathGenerationSeq = 0;
   std::shared_ptr<std::atomic<bool>> m_activeSlowPathCancel;
+  TeachingTipState m_teachingTipState = TeachingTipState::Idle;
+  bool m_teachingTipVisible = false;
+  QString m_teachingTipText;
+  QString m_teachingCacheKey;
+  std::uint64_t m_teachingGenerationSeq = 0;
+  std::shared_ptr<std::atomic<bool>> m_activeTeachingCancel;
+  TeachingTipGeneratorFn m_teachingGeneratorOverride;
   std::vector<QString> m_overrideTokens;
   std::vector<QString> m_manualOverrides;
   QString m_debugPreviewText;

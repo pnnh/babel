@@ -39,7 +39,10 @@ SessionController::SessionController(QObject *parent) : QObject(parent) {
   connect(m_pollTimer, &QTimer::timeout, this, &SessionController::pollSlowPath);
 }
 
-SessionController::~SessionController() = default;
+SessionController::~SessionController() {
+  cancelInFlightSlowPath();
+  cancelInFlightTeachingTip();
+}
 
 namespace {
 
@@ -478,6 +481,57 @@ void SessionController::setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine>
   emit modelAvailableChanged();
 }
 
+void SessionController::setTeachingTipGeneratorForTest(TeachingTipGeneratorFn generator) {
+  m_teachingGeneratorOverride = std::move(generator);
+}
+
+void SessionController::setReadyPreviewForTest(const QString &rawDraft, const QString &englishOutput,
+                                               const QString &chineseGloss, const QString &modelFileName) {
+  invalidateTeachingTip();
+  m_rawDraft.content = rawDraft;
+  m_normalizedCandidate.content = rawDraft;
+  m_lastSlowPathInput = rawDraft;
+  m_outputPreview.content = englishOutput;
+  m_outputPreview.generationState = GenerationState::Ready;
+  m_learningTipText = chineseGloss;
+  m_learningTipVisible = !chineseGloss.isEmpty();
+  m_modelAvailable = true;
+  if (!modelFileName.isEmpty()) {
+    m_modelRuntimeState.currentModelPath = std::filesystem::path(modelFileName.toStdString());
+    emit currentModelNameChanged();
+  }
+  emit modelAvailableChanged();
+  emit rawInputSlotTextChanged();
+  emit outputPreviewTextChanged();
+  emit learningTipTextChanged();
+  emit learningTipVisibleChanged();
+  emit outputPreviewStateChanged();
+}
+
+bool SessionController::canShowTeachingTip() const {
+  return m_modelAvailable && m_outputPreview.generationState == GenerationState::Ready &&
+         !m_outputPreview.content.trimmed().isEmpty();
+}
+
+QString SessionController::teachingTipState() const {
+  switch (m_teachingTipState) {
+    case TeachingTipState::Idle:
+      return QStringLiteral("Idle");
+    case TeachingTipState::Generating:
+      return QStringLiteral("Generating");
+    case TeachingTipState::Ready:
+      return QStringLiteral("Ready");
+    case TeachingTipState::Error:
+      return QStringLiteral("Error");
+  }
+  return QStringLiteral("Idle");
+}
+
+bool SessionController::isLowTierTeachingModel() const {
+  return babel::slowpath::ModelCatalog::classifyTierByFileName(currentModelName()) ==
+         babel::slowpath::ModelDescriptor::TierHint::Low;
+}
+
 void SessionController::setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer) {
   m_clipboardWriter = std::move(writer);
 }
@@ -656,6 +710,7 @@ void SessionController::applyModelSwitchResult(std::shared_ptr<babel::slowpath::
     m_modelRuntimeState.currentModelPath = finalModelPath;
     m_lastSlowPathInput.clear();
     cancelInFlightSlowPath();
+    invalidateTeachingTip();
     if (m_debounceScheduler) {
       m_debounceScheduler->reset();
     }
@@ -705,6 +760,7 @@ QString SessionController::outputPreviewState() const {
 
 void SessionController::resetSessionData() {
   cancelInFlightSlowPath();
+  invalidateTeachingTip();
   if (m_debounceScheduler) {
     m_debounceScheduler->reset();
   }
@@ -802,6 +858,7 @@ void SessionController::refreshNormalizedAndSlowPath() {
   if (text.isEmpty()) {
     m_lastSlowPathInput.clear();
     cancelInFlightSlowPath();
+    invalidateTeachingTip();
     if (m_debounceScheduler) {
       m_debounceScheduler->reset();
     }
@@ -815,17 +872,24 @@ void SessionController::refreshNormalizedAndSlowPath() {
     return;
   }
 
+  const QString slowPathInput = m_fastCorrector ? m_normalizedCandidate.content : text;
+  const bool slowPathInputChanged = (slowPathInput != m_lastSlowPathInput);
+  if (slowPathInputChanged) {
+    invalidateTeachingTip();
+  }
+
   if (m_modelAvailable && m_debounceScheduler) {
     // 方案 A：转交干净的快流规整化纯文本给慢流，不再传递 ⟦...⟧ 格网噪声干扰小模型理解；
     // 仅光标移动而有效预览串未变化时跳过重复触发，避免无谓退回 Stale 并消耗算力
-    const QString slowPathInput = m_fastCorrector ? m_normalizedCandidate.content : text;
-    if (m_outputPreview.generationState == GenerationState::Idle || slowPathInput != m_lastSlowPathInput) {
+    if (m_outputPreview.generationState == GenerationState::Idle || slowPathInputChanged) {
       m_lastSlowPathInput = slowPathInput;
       cancelInFlightSlowPath();
       m_debounceScheduler->onInputChanged(slowPathInput);
       m_outputPreview.generationState = m_debounceScheduler->state();
       emit outputPreviewStateChanged();
     }
+  } else if (slowPathInputChanged) {
+    m_lastSlowPathInput = slowPathInput;
   }
 }
 
@@ -1054,6 +1118,120 @@ void SessionController::cancelInFlightSlowPath() {
   ++m_slowPathGenerationSeq;
 }
 
+void SessionController::cancelInFlightTeachingTip() {
+  if (m_activeTeachingCancel) {
+    m_activeTeachingCancel->store(true, std::memory_order_release);
+    m_activeTeachingCancel.reset();
+  }
+  ++m_teachingGenerationSeq;
+}
+
+void SessionController::invalidateTeachingTip() {
+  cancelInFlightTeachingTip();
+  const bool stateOrVisibleChanged = m_teachingTipVisible || (m_teachingTipState != TeachingTipState::Idle);
+  const bool textChanged = !m_teachingTipText.isEmpty();
+  m_teachingTipVisible = false;
+  m_teachingTipState = TeachingTipState::Idle;
+  m_teachingTipText.clear();
+  m_teachingCacheKey.clear();
+  if (textChanged) {
+    emit teachingTipTextChanged();
+  }
+  if (stateOrVisibleChanged) {
+    emit teachingTipStateChanged();
+  }
+}
+
+void SessionController::closeTeachingTip() {
+  if (m_teachingTipState == TeachingTipState::Generating) {
+    cancelInFlightTeachingTip();
+    m_teachingTipState = TeachingTipState::Idle;
+  }
+  if (m_teachingTipVisible || m_teachingTipState == TeachingTipState::Idle) {
+    m_teachingTipVisible = false;
+    emit teachingTipStateChanged();
+  }
+}
+
+void SessionController::toggleTeachingTip() {
+  if (!canShowTeachingTip()) {
+    return;
+  }
+  if (m_teachingTipVisible) {
+    closeTeachingTip();
+    return;
+  }
+
+  const QString englishOutput = m_outputPreview.content;
+  const QString rawDraft = m_normalizedCandidate.content.isEmpty() ? m_rawDraft.content : m_normalizedCandidate.content;
+  const QString chineseGloss = m_learningTipVisible ? m_learningTipText : QString();
+  const QString cacheKey = rawDraft + QStringLiteral("\n") + englishOutput;
+
+  if (m_teachingTipState == TeachingTipState::Ready && m_teachingCacheKey == cacheKey && !m_teachingTipText.isEmpty()) {
+    m_teachingTipVisible = true;
+    emit teachingTipStateChanged();
+    return;
+  }
+
+  if (!m_teachingGeneratorOverride && (!m_llmEngine || !m_llmEngine->modelAvailable())) {
+    return;
+  }
+
+  cancelInFlightTeachingTip();
+  auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+  m_activeTeachingCancel = cancelFlag;
+  const std::uint64_t generationSeq = m_teachingGenerationSeq;
+
+  m_teachingTipVisible = true;
+  m_teachingTipState = TeachingTipState::Generating;
+  if (!m_teachingTipText.isEmpty()) {
+    m_teachingTipText.clear();
+    emit teachingTipTextChanged();
+  }
+  emit teachingTipStateChanged();
+
+  std::shared_ptr<babel::slowpath::LlmEngine> engine = m_llmEngine;
+  TeachingTipGeneratorFn generatorFn = m_teachingGeneratorOverride;
+  QPointer<SessionController> self(this);
+
+  std::thread([self, engine, generatorFn, rawDraft, englishOutput, chineseGloss, cacheKey, cancelFlag,
+               generationSeq]() {
+    const QString tipText =
+        generatorFn ? generatorFn(rawDraft, englishOutput, chineseGloss, cancelFlag.get())
+                    : engine->generateTeachingTip(rawDraft, englishOutput, chineseGloss, cancelFlag.get());
+    if (!self) {
+      return;
+    }
+    QMetaObject::invokeMethod(
+        self.data(),
+        [self, tipText, cacheKey, cancelFlag, generationSeq]() {
+          if (!self) {
+            return;
+          }
+          const bool discarded = cancelFlag->load(std::memory_order_acquire) ||
+                                 (generationSeq != self->m_teachingGenerationSeq) ||
+                                 !self->canShowTeachingTip();
+          if (discarded) {
+            return;
+          }
+          self->m_activeTeachingCancel.reset();
+          if (tipText.trimmed().isEmpty()) {
+            self->m_teachingTipState = TeachingTipState::Error;
+            self->m_teachingTipText.clear();
+            emit self->teachingTipTextChanged();
+            emit self->teachingTipStateChanged();
+            return;
+          }
+          self->m_teachingCacheKey = cacheKey;
+          self->m_teachingTipText = tipText.trimmed();
+          self->m_teachingTipState = TeachingTipState::Ready;
+          emit self->teachingTipTextChanged();
+          emit self->teachingTipStateChanged();
+        },
+        Qt::QueuedConnection);
+  }).detach();
+}
+
 void SessionController::confirmWorkbench(bool commitSecondaryChinese) {
   QString resolved;
   if (commitSecondaryChinese && m_outputPreview.generationState == GenerationState::Ready && m_learningTipVisible &&
@@ -1104,6 +1282,7 @@ void SessionController::pollSlowPath() {
 }
 
 void SessionController::onSlowPathTriggered(const QString &inputSnapshot) {
+  invalidateTeachingTip();
   m_outputPreview.generationState = babel::session::GenerationState::Generating;
   m_outputPreview.requestedAt = std::chrono::system_clock::now();
   emit outputPreviewStateChanged();
@@ -1281,6 +1460,7 @@ void SessionController::clearImeBuffersOnly() {
 
 void SessionController::resetImeSession() {
   cancelInFlightSlowPath();
+  invalidateTeachingTip();
   if (m_debounceScheduler) {
     m_debounceScheduler->reset();
   }
@@ -1350,6 +1530,15 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
   }
 
   resp.candidateHint = candidateHintText().toStdString();
+  resp.teachingState = teachingTipState().toStdString();
+  resp.teachingVisible = m_teachingTipVisible;
+  if (m_teachingTipState == TeachingTipState::Ready && !m_teachingTipText.isEmpty()) {
+    QString imeTip = m_teachingTipText;
+    if (isLowTierTeachingModel()) {
+      imeTip += QStringLiteral("\n（当前为 3B 轻量模型，切换 7B/14B 模型可获得更佳教学解析）");
+    }
+    resp.teachingTip = imeTip.toStdString();
+  }
   const int pages = totalCandidatePages();
   resp.totalPages = pages;
   resp.pageIndex = currentCandidatePage();
@@ -1406,14 +1595,20 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
                                    hasImeModifier(event.modifiers, ImeModifier::Alt) &&
                                    !hasImeModifier(event.modifiers, ImeModifier::Shift) &&
                                    event.key == ImeKey::Enter;
-  if (hasCtrlOrMeta || (hasImeModifier(event.modifiers, ImeModifier::Alt) && !isComposingWordJump && !isComposingAltEnter)) {
+  const bool isComposingAltSlash = !m_imeComposingText.empty() && !hasCtrlOrMeta &&
+                                   hasImeModifier(event.modifiers, ImeModifier::Alt) &&
+                                   !hasImeModifier(event.modifiers, ImeModifier::Shift) &&
+                                   event.key == ImeKey::Slash;
+  if (hasCtrlOrMeta ||
+      (hasImeModifier(event.modifiers, ImeModifier::Alt) && !isComposingWordJump && !isComposingAltEnter &&
+       !isComposingAltSlash)) {
     if (!m_imeComposingText.empty()) {
       resetImeSession();
     }
     return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
   }
 
-  // 空组字态：仅接受英文字母进入混输组字会话（导航键、Delete、Home/End 等全部透传宿主）
+  // 空组字态：仅接受英文字母进入混输组字会话（导航键、Delete、Home/End、Option+/ 等全部透传宿主）
   if (m_imeComposingText.empty()) {
     if (event.key == ImeKey::Printable && event.characters.size() == 1 &&
         ((event.characters[0] >= 'a' && event.characters[0] <= 'z') ||
@@ -1424,6 +1619,12 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
       return finishWithLog(buildImePreeditResponse());
     }
     return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
+  }
+
+  if (isComposingAltSlash) {
+    // 预编辑态下 Option+/（Alt+/）：慢流已就绪时切换教学提示；未就绪时消费为 no-op，严禁泄漏字符或终止预编辑
+    toggleTeachingTip();
+    return finishWithLog(buildImePreeditResponse());
   }
 
   const auto insertTextAtCursor = [&](const std::string &utf8) {
@@ -1543,7 +1744,7 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
       return std::clamp(total - start, 0, kImeCandidatePageSize);
     }();
     if (!hasImeModifier(event.modifiers, ImeModifier::Shift) && event.characters.size() == 1 &&
-        event.characters[0] >= '1' && event.characters[0] <= '9') {
+        event.characters[0] >= '1' && event.characters[0] <= static_cast<char>('0' + kImeCandidatePageSize)) {
       const int num = event.characters[0] - '0';
       if (num <= pageCount) {
         selectCandidate(num);
@@ -1560,8 +1761,9 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
     }
   }
 
-  // 在当前光标处插入可打印字符（含候选收起时的 `-`/`=` 以及字母、标点、数字等）
-  if ((event.key == ImeKey::Printable || event.key == ImeKey::Minus || event.key == ImeKey::Equal) &&
+  // 在当前光标处插入可打印字符（含候选收起时的 `-`/`=`、普通 `/` / `?` 以及字母、标点、数字等）
+  if ((event.key == ImeKey::Printable || event.key == ImeKey::Minus || event.key == ImeKey::Equal ||
+       event.key == ImeKey::Slash) &&
       !event.characters.empty()) {
     const unsigned char first = static_cast<unsigned char>(event.characters[0]);
     if (first >= 0x20 && first != 0x7F) {

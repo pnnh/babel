@@ -15,6 +15,9 @@ public struct KeyDownResult: Sendable {
     public let learningTip: String
     public let candidateHint: String
     public let cursorPosition: Int
+    public let teachingTip: String
+    public let teachingState: String
+    public let teachingVisible: Bool
 }
 
 /// Unix Domain Socket 低延迟 IPC 客户端
@@ -150,6 +153,13 @@ public final class IpcClient {
         return sendRequest(type: "POLL_PREVIEW", payload: [:])
     }
 
+    public func requestTeachingTip() -> KeyDownResult? {
+        guard isConnected() else {
+            return nil
+        }
+        return sendRequest(type: "REQUEST_TEACHING_TIP", payload: [:])
+    }
+
     private func sendRequest(type: String, payload: [String: Any]) -> KeyDownResult? {
         guard connectIfNeeded() else {
             BabelLogger.ipc.error("\(type) aborted: unable to connect to socket \(self.socketPath)")
@@ -246,6 +256,9 @@ public final class IpcClient {
         let learningTip = (payloadObj["learningTip"] as? String) ?? ""
         let candidateHint = (payloadObj["candidateHint"] as? String) ?? ""
         let cursorPosition = (payloadObj["cursorPosition"] as? Int) ?? -1
+        let teachingTip = (payloadObj["teachingTip"] as? String) ?? ""
+        let teachingState = (payloadObj["teachingState"] as? String) ?? "Idle"
+        let teachingVisible = (payloadObj["teachingVisible"] as? Bool) ?? false
 
         return KeyDownResult(
             consumed: consumed,
@@ -259,7 +272,10 @@ public final class IpcClient {
             previewState: previewState,
             learningTip: learningTip,
             candidateHint: candidateHint,
-            cursorPosition: cursorPosition
+            cursorPosition: cursorPosition,
+            teachingTip: teachingTip,
+            teachingState: teachingState,
+            teachingVisible: teachingVisible
         )
     }
 }

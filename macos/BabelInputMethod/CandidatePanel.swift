@@ -1,18 +1,27 @@
 import Cocoa
 
-/// 原生 AppKit 非激活双层毛玻璃候选面板（上层：英文主输出预览与简短中文核对句；下层：当前词 1–9 手动纠偏）
+/// 原生 AppKit 非激活 T 字毛玻璃浮窗（上栏：英文主输出+中文核对+🎓按钮；下栏：左列竖排 1–5 候选，右列按需教学提示）
 @MainActor
 public final class CandidatePanel {
     public static let shared = CandidatePanel()
+
+    public var onTeachingCapClicked: (() -> Void)?
 
     private let panel: NSPanel
     private let effectView: NSVisualEffectView
     private let rootStackView: NSStackView
     private let previewStackView: NSStackView
+    private let topHeaderRow: NSStackView
     private let previewLabel: NSTextField
+    private let teachingCapButton: NSButton
     private let tipLabel: NSTextField
     private let separatorBox: NSBox
+    private let bottomSplitStackView: NSStackView
     private let candidateStackView: NSStackView
+    private let verticalSeparatorBox: NSBox
+    private let teachingPanelStack: NSStackView
+    private let teachingHeaderLabel: NSTextField
+    private let teachingBodyLabel: NSTextField
 
     private init() {
         panel = NSPanel(
@@ -41,8 +50,8 @@ public final class CandidatePanel {
         rootStackView = NSStackView(frame: .zero)
         rootStackView.orientation = .vertical
         rootStackView.alignment = .leading
-        rootStackView.spacing = 5
-        rootStackView.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+        rootStackView.spacing = 6
+        rootStackView.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         rootStackView.translatesAutoresizingMaskIntoConstraints = false
 
         previewStackView = NSStackView(frame: .zero)
@@ -51,11 +60,32 @@ public final class CandidatePanel {
         previewStackView.spacing = 2
         previewStackView.translatesAutoresizingMaskIntoConstraints = false
 
+        topHeaderRow = NSStackView(frame: .zero)
+        topHeaderRow.orientation = .horizontal
+        topHeaderRow.alignment = .top
+        topHeaderRow.spacing = 8
+        topHeaderRow.translatesAutoresizingMaskIntoConstraints = false
+
         previewLabel = NSTextField(wrappingLabelWithString: "")
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
         previewLabel.maximumNumberOfLines = 2
-        previewLabel.preferredMaxLayoutWidth = 460
+        previewLabel.preferredMaxLayoutWidth = 440
         previewLabel.lineBreakMode = .byWordWrapping
+
+        teachingCapButton = NSButton(title: "🎓", target: nil, action: nil)
+        teachingCapButton.translatesAutoresizingMaskIntoConstraints = false
+        teachingCapButton.isBordered = false
+        teachingCapButton.bezelStyle = .rounded
+        teachingCapButton.font = NSFont.systemFont(ofSize: 13)
+        teachingCapButton.toolTip = "点击或按 Option+/ 查看/收起教学提示"
+        teachingCapButton.wantsLayer = true
+        teachingCapButton.layer?.cornerRadius = 5
+        teachingCapButton.setContentHuggingPriority(.required, for: .horizontal)
+        teachingCapButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        teachingCapButton.isHidden = true
+
+        topHeaderRow.addArrangedSubview(previewLabel)
+        topHeaderRow.addArrangedSubview(teachingCapButton)
 
         tipLabel = NSTextField(wrappingLabelWithString: "")
         tipLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -64,22 +94,60 @@ public final class CandidatePanel {
         tipLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         tipLabel.textColor = NSColor.secondaryLabelColor
 
-        previewStackView.addArrangedSubview(previewLabel)
+        previewStackView.addArrangedSubview(topHeaderRow)
         previewStackView.addArrangedSubview(tipLabel)
 
         separatorBox = NSBox(frame: .zero)
         separatorBox.boxType = .separator
         separatorBox.translatesAutoresizingMaskIntoConstraints = false
 
+        // T 字下半部分：左列竖排候选（1–5） + 可选竖线 + 右列按需教学提示
+        bottomSplitStackView = NSStackView(frame: .zero)
+        bottomSplitStackView.orientation = .horizontal
+        bottomSplitStackView.alignment = .top
+        bottomSplitStackView.spacing = 10
+        bottomSplitStackView.translatesAutoresizingMaskIntoConstraints = false
+
         candidateStackView = NSStackView(frame: .zero)
-        candidateStackView.orientation = .horizontal
-        candidateStackView.alignment = .centerY
-        candidateStackView.spacing = 6
+        candidateStackView.orientation = .vertical
+        candidateStackView.alignment = .leading
+        candidateStackView.spacing = 3
         candidateStackView.translatesAutoresizingMaskIntoConstraints = false
+
+        verticalSeparatorBox = NSBox(frame: .zero)
+        verticalSeparatorBox.boxType = .separator
+        verticalSeparatorBox.translatesAutoresizingMaskIntoConstraints = false
+        verticalSeparatorBox.isHidden = true
+
+        teachingPanelStack = NSStackView(frame: .zero)
+        teachingPanelStack.orientation = .vertical
+        teachingPanelStack.alignment = .leading
+        teachingPanelStack.spacing = 4
+        teachingPanelStack.translatesAutoresizingMaskIntoConstraints = false
+        teachingPanelStack.isHidden = true
+
+        teachingHeaderLabel = NSTextField(labelWithString: "🎓 教学提示（⌥/ 收起）")
+        teachingHeaderLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        teachingHeaderLabel.textColor = NSColor.controlAccentColor
+
+        teachingBodyLabel = NSTextField(wrappingLabelWithString: "")
+        teachingBodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        teachingBodyLabel.maximumNumberOfLines = 14
+        teachingBodyLabel.preferredMaxLayoutWidth = 280
+        teachingBodyLabel.lineBreakMode = .byWordWrapping
+        teachingBodyLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        teachingBodyLabel.textColor = NSColor.labelColor
+
+        teachingPanelStack.addArrangedSubview(teachingHeaderLabel)
+        teachingPanelStack.addArrangedSubview(teachingBodyLabel)
+
+        bottomSplitStackView.addArrangedSubview(candidateStackView)
+        bottomSplitStackView.addArrangedSubview(verticalSeparatorBox)
+        bottomSplitStackView.addArrangedSubview(teachingPanelStack)
 
         rootStackView.addArrangedSubview(previewStackView)
         rootStackView.addArrangedSubview(separatorBox)
-        rootStackView.addArrangedSubview(candidateStackView)
+        rootStackView.addArrangedSubview(bottomSplitStackView)
 
         effectView.addSubview(rootStackView)
         NSLayoutConstraint.activate([
@@ -88,12 +156,23 @@ public final class CandidatePanel {
             rootStackView.topAnchor.constraint(equalTo: effectView.topAnchor),
             rootStackView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
             separatorBox.widthAnchor.constraint(equalTo: rootStackView.widthAnchor, constant: -20),
+            teachingCapButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            teachingCapButton.heightAnchor.constraint(equalToConstant: 20),
+            verticalSeparatorBox.widthAnchor.constraint(equalToConstant: 1),
+            verticalSeparatorBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
 
         panel.contentView = effectView
+
+        teachingCapButton.target = self
+        teachingCapButton.action = #selector(handleTeachingCapClicked(_:))
     }
 
-    /// 刷新双层面板（上层整句预览+学习提示，下层当前词 1–9 候选或零命中中性提醒）并将浮窗锚定到光标屏幕坐标
+    @objc private func handleTeachingCapClicked(_ sender: Any?) {
+        onTeachingCapClicked?()
+    }
+
+    /// 刷新 T 字双层面板（上栏英文主输出/中文核对/🎓，下左竖排 1–5 候选，下右按需教学提示）并锚定到光标屏幕坐标
     public func update(
         previewText: String,
         previewState: String,
@@ -102,12 +181,16 @@ public final class CandidatePanel {
         candidateHint: String = "",
         pageIndex: Int,
         totalPages: Int,
+        teachingTip: String = "",
+        teachingState: String = "Idle",
+        teachingVisible: Bool = false,
         cursorRect: NSRect
     ) {
         let hasPreview = !previewText.isEmpty
         let hasCandidates = !candidates.isEmpty
         let hasHint = !hasCandidates && !candidateHint.isEmpty
-        guard hasPreview || hasCandidates || hasHint else {
+        let showTeachingColumn = hasPreview && teachingVisible
+        guard hasPreview || hasCandidates || hasHint || showTeachingColumn else {
             hide()
             return
         }
@@ -143,6 +226,15 @@ public final class CandidatePanel {
             }
             previewLabel.attributedStringValue = attributed
 
+            if previewState == "Ready" {
+                teachingCapButton.isHidden = false
+                teachingCapButton.layer?.backgroundColor = teachingVisible
+                    ? NSColor.controlAccentColor.withAlphaComponent(0.24).cgColor
+                    : NSColor.quaternaryLabelColor.cgColor
+            } else {
+                teachingCapButton.isHidden = true
+            }
+
             if learningTip.isEmpty {
                 tipLabel.stringValue = ""
                 tipLabel.isHidden = true
@@ -155,6 +247,7 @@ public final class CandidatePanel {
             previewLabel.stringValue = ""
             tipLabel.stringValue = ""
             tipLabel.isHidden = true
+            teachingCapButton.isHidden = true
             previewStackView.isHidden = true
         }
 
@@ -163,37 +256,63 @@ public final class CandidatePanel {
             arranged.removeFromSuperview()
         }
 
+        let hasLeftColumn = hasCandidates || hasHint
         if hasCandidates {
-            if pageIndex > 0 {
-                candidateStackView.addArrangedSubview(makePageArrowView(symbol: "◀"))
-            }
             for (index, word) in candidates.enumerated() {
                 let itemView = makeCandidateItemView(index: index + 1, word: word, isHighlighted: index == 0)
                 candidateStackView.addArrangedSubview(itemView)
             }
-            if totalPages > 1 && pageIndex + 1 < totalPages {
-                candidateStackView.addArrangedSubview(makePageArrowView(symbol: "▶"))
-            }
 
             if totalPages > 1 {
-                let pageLabel = NSTextField(labelWithString: "\(pageIndex + 1)/\(totalPages)  - =")
+                let pagerRow = NSStackView(frame: .zero)
+                pagerRow.orientation = .horizontal
+                pagerRow.alignment = .centerY
+                pagerRow.spacing = 6
+                if pageIndex > 0 {
+                    pagerRow.addArrangedSubview(makePageArrowView(symbol: "◀"))
+                }
+                let pageLabel = NSTextField(labelWithString: "\(pageIndex + 1)/\(totalPages) · - =")
                 pageLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
                 pageLabel.textColor = NSColor.secondaryLabelColor
-                candidateStackView.addArrangedSubview(pageLabel)
+                pagerRow.addArrangedSubview(pageLabel)
+                if pageIndex + 1 < totalPages {
+                    pagerRow.addArrangedSubview(makePageArrowView(symbol: "▶"))
+                }
+                candidateStackView.addArrangedSubview(pagerRow)
             }
             candidateStackView.isHidden = false
         } else if hasHint {
-            let hintLabel = NSTextField(labelWithString: candidateHint)
+            let hintLabel = NSTextField(wrappingLabelWithString: candidateHint)
             hintLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
             hintLabel.textColor = NSColor.secondaryLabelColor
-            hintLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            hintLabel.preferredMaxLayoutWidth = 220
             candidateStackView.addArrangedSubview(hintLabel)
             candidateStackView.isHidden = false
         } else {
             candidateStackView.isHidden = true
         }
 
-        separatorBox.isHidden = !(hasPreview && (hasCandidates || hasHint))
+        if showTeachingColumn {
+            if teachingState == "Generating" {
+                teachingBodyLabel.stringValue = "正在生成教学提示…"
+                teachingBodyLabel.textColor = NSColor.secondaryLabelColor
+            } else if teachingState == "Error" {
+                teachingBodyLabel.stringValue = "暂无法生成教学提示，请稍后重试。"
+                teachingBodyLabel.textColor = NSColor.systemOrange
+            } else {
+                teachingBodyLabel.stringValue = teachingTip.isEmpty ? "正在准备教学提示…" : teachingTip
+                teachingBodyLabel.textColor = NSColor.labelColor
+            }
+            teachingPanelStack.isHidden = false
+        } else {
+            teachingBodyLabel.stringValue = ""
+            teachingPanelStack.isHidden = true
+        }
+
+        verticalSeparatorBox.isHidden = !(hasLeftColumn && showTeachingColumn)
+        let hasBottomSection = hasLeftColumn || showTeachingColumn
+        bottomSplitStackView.isHidden = !hasBottomSection
+        separatorBox.isHidden = !(hasPreview && hasBottomSection)
 
         rootStackView.layoutSubtreeIfNeeded()
         effectView.layoutSubtreeIfNeeded()
@@ -213,7 +332,7 @@ public final class CandidatePanel {
         panel.orderFrontRegardless()
 
         BabelLogger.ui.debug(
-            "CandidatePanel updated: previewLen=\(previewText.count) state=\(previewState) cands=\(candidates.count) page=\(pageIndex + 1)/\(totalPages)"
+            "CandidatePanel updated: previewLen=\(previewText.count) state=\(previewState) cands=\(candidates.count) page=\(pageIndex + 1)/\(totalPages) teachingVisible=\(showTeachingColumn)"
         )
     }
 
@@ -244,7 +363,7 @@ public final class CandidatePanel {
             NSAttributedString(
                 string: word,
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: 15, weight: isHighlighted ? .semibold : .regular),
+                    .font: NSFont.systemFont(ofSize: 14.5, weight: isHighlighted ? .semibold : .regular),
                     .foregroundColor: NSColor.labelColor,
                 ]
             )
@@ -297,4 +416,3 @@ public final class CandidatePanel {
         return NSPoint(x: originX, y: originY)
     }
 }
-
