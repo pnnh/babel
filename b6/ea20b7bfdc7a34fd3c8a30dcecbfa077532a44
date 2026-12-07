@@ -1,0 +1,56 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/SettingsPanel.qml
+  h_6465a203f88bd5 138-165
+babel/src/fastpath/ContextReranker.h
+  h_6465a203f88bd5 1-32
+babel/src/fastpath/DictionaryPaths.cpp
+  h_6465a203f88bd5 17-25
+babel/src/fastpath/DictionaryPaths.h
+  h_6465a203f88bd5 22-29
+babel/src/fastpath/StatisticalContextReranker.cpp
+  h_6465a203f88bd5 1-135
+babel/src/fastpath/StatisticalContextReranker.h
+  h_6465a203f88bd5 1-31
+babel/src/fastpath/UserLexiconStore.cpp
+  h_6465a203f88bd5 1-458
+babel/src/fastpath/UserLexiconStore.h
+  h_6465a203f88bd5 1-90
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 24,144-162,168-172,211-240,486,589,596-602,756-760,965
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 12,14,71-72,109-111,115-116,176-177,219-220,253-254,272
+specs/015-context-statistical-reranking/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/015-context-statistical-reranking/contracts/context-reranker-and-lexicon-contract.md
+  h_6465a203f88bd5 1-59
+specs/015-context-statistical-reranking/data-model.md
+  h_6465a203f88bd5 1-94
+specs/015-context-statistical-reranking/plan.md
+  h_6465a203f88bd5 1-112
+specs/015-context-statistical-reranking/quickstart.md
+  h_6465a203f88bd5 1-48
+specs/015-context-statistical-reranking/research.md
+  h_6465a203f88bd5 1-92
+specs/015-context-statistical-reranking/spec.md
+  h_6465a203f88bd5 1-114
+specs/015-context-statistical-reranking/tasks.md
+  h_6465a203f88bd5 1-128
+tests/fastpath/StatisticalContextRerankerTest.cpp
+  h_6465a203f88bd5 1-200
+tests/fastpath/UserLexiconStoreTest.cpp
+  h_6465a203f88bd5 1-214
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 15-16,598-704
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b6ea20b7bfdc7a34fd3c8a30dcecbfa077532a44",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
