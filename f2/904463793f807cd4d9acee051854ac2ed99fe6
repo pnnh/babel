@@ -1,0 +1,76 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/Main.qml
+  h_6465a203f88bd5 65,85,139,189-191,259,262-264
+babel/src/fastpath/EnglishWordList.cpp
+  h_6465a203f88bd5 15,98,100,107-109,112,116,158-160,174-175,178
+babel/src/fastpath/EnglishWordList.h
+  h_6465a203f88bd5 12,23-25,41-42,44-45,66-67
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 4,12,14-15,25,27-30,50-51,61-72,74-76,78-80,82-93,95-99,101-110,113-118,120-127,130-131,135-172,174-177,179-184,186-189,193-204,239
+babel/src/fastpath/FastCorrector.h
+  h_6465a203f88bd5 4,15,17-18,21-24,33,36-38,41
+babel/src/fastpath/PinyinLattice.cpp
+  h_6465a203f88bd5 26-27,31,43
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 9,11,13-19,22-23,29,31-38,41,45,47-48,51-52,55
+babel/src/fastpath/PinyinTrie.cpp
+  h_6465a203f88bd5 4,9-60,63,68,79-83,86,90-100,102-104,106,116,119-121,123-129,131,134-135,139-141,145-162,164,167-168,170-213,216-291,296
+babel/src/fastpath/PinyinTrie.h
+  h_6465a203f88bd5 12,15,18,21,24-32,39-41,43-45,47,53-57,61-62
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 113
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 40
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 692,700-701,711,720-725,728-730,733-741,777,780,803,836-837,1005-1006,1078,1087-1089,1111,1113-1114,1132,1135
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 65,146,148-149,161,247
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 54,155,170
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 96,102,109-110,185-191,196
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 16,246,258-259
+specs/013-unified-prefix-candidate-ux/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/013-unified-prefix-candidate-ux/contracts/unified-candidate-and-ipc-contract.md
+  h_6465a203f88bd5 1-119
+specs/013-unified-prefix-candidate-ux/data-model.md
+  h_6465a203f88bd5 1-127
+specs/013-unified-prefix-candidate-ux/plan.md
+  h_6465a203f88bd5 1-123
+specs/013-unified-prefix-candidate-ux/quickstart.md
+  h_6465a203f88bd5 1-75
+specs/013-unified-prefix-candidate-ux/research.md
+  h_6465a203f88bd5 1-105
+specs/013-unified-prefix-candidate-ux/spec.md
+  h_6465a203f88bd5 1-123
+specs/013-unified-prefix-candidate-ux/tasks.md
+  h_6465a203f88bd5 1-158
+tests/fastpath/EnglishWordListTest.cpp
+  h_6465a203f88bd5 66-89
+tests/fastpath/FastCorrectorRealDictionaryPerformanceTest.cpp
+  h_6465a203f88bd5 6,8,10,14,27,45,51-54,57-59,64,68
+tests/fastpath/FastCorrectorTest.cpp
+  h_6465a203f88bd5 4,10-11,15-17,19-23,26,28-30,33-39,41-71,73,75-87,89,91,93-107,109-129,131-181,184,188
+tests/fastpath/PinyinLatticeTest.cpp
+  h_6465a203f88bd5 3,15-16,19,37,41,48,52,55,59-60,62,65-70,72,75-76,78-81,83,85-88,91,93-94,99-101,104,110,112-116,124-127
+tests/fastpath/PinyinTrieTest.cpp
+  h_6465a203f88bd5 24-26,33-35,41,45-57,60,66,68-69,72,74-81,83-99,102,106,108,111
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 38,90,95-96,110-111,114-116,119,124,126,132,138-140,144-145,156,158,162,164,166,169-171,173,181-184,187,190,193-197,205,210,212,216-229,233-234,246,255,260,320-321,324,333-334,337,343,346-347,349,353,355-356,361,391
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 650-660,662,664-665,667-675,677-679,681,693-694,700,708-709,711-712,714-715,717-718,720-721,737,743,745,750-752,766,768,772-803,813-818,821
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f2904463793f807cd4d9acee051854ac2ed99fe6",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
