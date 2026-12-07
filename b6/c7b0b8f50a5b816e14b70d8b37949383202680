@@ -1,0 +1,48 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+README.md
+  h_6465a203f88bd5 1-217
+babel/content/Main.qml
+  h_6465a203f88bd5 173-175
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 97,116,136,213,224,239,257,263,267,462
+babel/src/fastpath/FastCorrector.h
+  h_6465a203f88bd5 26,28-29,41,49,63
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 45,48
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 1287-1288,1310,1341,1348-1355
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 82,134
+specs/021-tab-candidate-selection/checklists/requirements.md
+  h_6465a203f88bd5 1-27
+specs/021-tab-candidate-selection/data-model.md
+  h_6465a203f88bd5 1-51
+specs/021-tab-candidate-selection/plan.md
+  h_6465a203f88bd5 1-112
+specs/021-tab-candidate-selection/quickstart.md
+  h_6465a203f88bd5 1-27
+specs/021-tab-candidate-selection/research.md
+  h_6465a203f88bd5 1-68
+specs/021-tab-candidate-selection/spec.md
+  h_6465a203f88bd5 1-107
+specs/021-tab-candidate-selection/tasks.md
+  h_6465a203f88bd5 1-142
+tests/fastpath/FastCorrectorRealDictionaryPerformanceTest.cpp
+  h_6465a203f88bd5 233,250-253,256,260,265-268,332,365,374
+tests/fastpath/FastCorrectorTest.cpp
+  h_6465a203f88bd5 267,294,299,302-304,306-307,309,313,422,431,490-499,501-506,512-526,529-534,541-542,546-547
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 882,891,901,918,930-932,936-939,941-943,945-946,949-952,954-1070
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b6c7b0b8f50a5b816e14b70d8b37949383202680",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
