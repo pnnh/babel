@@ -1,0 +1,58 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/FloatingWindow.qml
+  h_6465a203f88bd5 83-95,101-110,112-115,121-123,125-136,141-155,160-164,168,178-180,182-207,209-235
+babel/content/Main.qml
+  h_6465a203f88bd5 57,70,76,79,90,92,99-109,116-124,127-128,130-141,150-153,163-165,171-181,183,190,194,197-198,200-202,204-229,231,233-276,308-336,384
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 27,30-31,269-273,275-285,400-418,420-423,425-444,446-462,465-478,482-490,492-495,497-504,508-512,514-537,540-551,554-560,595-599,686,700,711-712
+babel/src/fastpath/FastCorrector.h
+  h_6465a203f88bd5 29-34,37-38,41-42,44-47,54-59,80,82
+babel/src/fastpath/PinyinLattice.cpp
+  h_6465a203f88bd5 95,98-99,102,107-108,121-132,134-137,141-148,151,155-159,161,173-174
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 48-52
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 260,267,633-639,642,648,664-748,757,760,762-771,773,790,793-796,800,803-819,821-827,829-848,850-851,857-882,887-888,891-894,898-900,904-909,1113-1114,1117,1119,1121,1126,1128,1131,1139-1140,1148-1154,1156,1193,1195-1197,1199,1201,1243,1246-1247,1257-1260,1276,1286,1293-1299,1301-1303,1308,1312,1317
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 92-96,183,185-189,196,204,206-211,277,279-281,293-296,361,363-369
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 334-338
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 165-167,172-174,259-266
+specs/011-backtick-pinyin-candidate-ux/checklists/requirements.md
+  h_6465a203f88bd5 1-33
+specs/011-backtick-pinyin-candidate-ux/contracts/session-candidate-ux-contract.md
+  h_6465a203f88bd5 1-81
+specs/011-backtick-pinyin-candidate-ux/data-model.md
+  h_6465a203f88bd5 1-95
+specs/011-backtick-pinyin-candidate-ux/plan.md
+  h_6465a203f88bd5 1-102
+specs/011-backtick-pinyin-candidate-ux/quickstart.md
+  h_6465a203f88bd5 1-74
+specs/011-backtick-pinyin-candidate-ux/research.md
+  h_6465a203f88bd5 1-55
+specs/011-backtick-pinyin-candidate-ux/spec.md
+  h_6465a203f88bd5 1-137
+specs/011-backtick-pinyin-candidate-ux/tasks.md
+  h_6465a203f88bd5 1-142
+tests/fastpath/FastCorrectorTest.cpp
+  h_6465a203f88bd5 11,13,17,27-35,41,53,56,62,64-67,85-87,91,93,98-99,104-109,120,122,124-125,128,142,145-160,162,165-178,192-195,199,203-204,207,210,212,214-223,233,237-239,241-242,244
+tests/fastpath/PinyinLatticeTest.cpp
+  h_6465a203f88bd5 258-272,286,290-291,296-343
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 205-206,212,230,234,237-241,243-244,251-252,258,262,267,276-278,281,283,287,292-307,314,323-324,327-335,339,387,395,410,413,416,419-430,438,456,464-465
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 793,797,799-832,836-887,889-893,895-898,911,914,920
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a3ca90525e93e174546d40a8f0db0f6dcb2bf4cc",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
