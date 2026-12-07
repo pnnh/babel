@@ -1,0 +1,66 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+README.md
+  h_6465a203f88bd5 70,133,169-170,173
+babel/content/Main.qml
+  h_6465a203f88bd5 30-37,41-43,46-50,52,55,71,79,82-105,123,187-194,214,314,413,421,427,432-456,601-605,607-609,611-711,714-723
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 24-25,38,118-120
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 17-18,35,38,40,43-45
+babel/src/ipc/UnixDomainSocketServer.cpp
+  h_6465a203f88bd5 155-162,205-217
+babel/src/ipc/UnixDomainSocketServer.h
+  h_6465a203f88bd5 51-53
+babel/src/session/ImeKeyEvent.cpp
+  h_6465a203f88bd5 84-86,152-154,220-222
+babel/src/session/ImeKeyEvent.h
+  h_6465a203f88bd5 22
+babel/src/session/OutputPreviewTypes.h
+  h_6465a203f88bd5 26-33
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 42-45,484-534,713,763,861,875-880,884,891-892,1121-1234,1285,1463,1533-1541,1598-1604,1611,1624-1629,1747,1764-1766
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 10,93-98,101,167-173,176-181,241-244,292-295,302-303,367-373
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 77-157,201-203,209-211,215-225,227-230,233-235,239-245,247-250,252-253,255-259,264-266,268-270
+babel/src/slowpath/LlmEngine.h
+  h_6465a203f88bd5 33-37
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 17-20,36-64,78-80,122,127,193-194,218-222
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 3,8-9,14,16,19,21-24,53-54,63-68,72,75-89,97,104-110,112-114,117-147,150,159-162,166-172,175,184-186,192-193,229-237,250,259,267-274,277-281,285,288,295-315,335,366
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 18-20,156-162,259-261,275-278
+specs/024-ui-redesign-and-teaching-panel/checklists/requirements.md
+  h_6465a203f88bd5 1-32
+specs/024-ui-redesign-and-teaching-panel/data-model.md
+  h_6465a203f88bd5 1-116
+specs/024-ui-redesign-and-teaching-panel/plan.md
+  h_6465a203f88bd5 1-111
+specs/024-ui-redesign-and-teaching-panel/quickstart.md
+  h_6465a203f88bd5 1-49
+specs/024-ui-redesign-and-teaching-panel/research.md
+  h_6465a203f88bd5 1-89
+specs/024-ui-redesign-and-teaching-panel/spec.md
+  h_6465a203f88bd5 1-121
+specs/024-ui-redesign-and-teaching-panel/tasks.md
+  h_6465a203f88bd5 1-116
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 38,142-143,147-155,332,432-488
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 507,510,513,517-523,525-527,530,532-533,1447-1545
+tests/slowpath/LlmEngineGenerateTest.cpp
+  h_6465a203f88bd5 151-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dcd55ce08533df6cb20815fc0a7ab57fc623f9a2",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
