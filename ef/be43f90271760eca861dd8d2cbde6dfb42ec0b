@@ -1,0 +1,46 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/SettingsPanel.qml
+  h_6465a203f88bd5 104-105
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 152,324-325,335
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 17,24,30,39,43,51,59,82,103-104,107-108,113-114,127,131-134,136-140,143-146,149-151,156,159,163
+babel/src/slowpath/LlmEngine.h
+  h_6465a203f88bd5 11-12,15,23,26-27
+babel/src/slowpath/ModelCatalog.cpp
+  h_6465a203f88bd5 19,23,61-62,92
+babel/src/slowpath/ModelCatalog.h
+  h_6465a203f88bd5 15,25,36,44,50,53
+specs/014-remove-speculative-decoding/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/014-remove-speculative-decoding/contracts/slowpath-and-settings-removal-delta.md
+  h_6465a203f88bd5 1-48
+specs/014-remove-speculative-decoding/data-model.md
+  h_6465a203f88bd5 1-45
+specs/014-remove-speculative-decoding/plan.md
+  h_6465a203f88bd5 1-108
+specs/014-remove-speculative-decoding/quickstart.md
+  h_6465a203f88bd5 1-28
+specs/014-remove-speculative-decoding/research.md
+  h_6465a203f88bd5 1-70
+specs/014-remove-speculative-decoding/spec.md
+  h_6465a203f88bd5 1-101
+specs/014-remove-speculative-decoding/tasks.md
+  h_6465a203f88bd5 1-147
+tests/slowpath/LlmEngineGenerateTest.cpp
+  h_6465a203f88bd5 8-9,17,71,109
+tests/slowpath/ModelCatalogTest.cpp
+  h_6465a203f88bd5 167-171,173-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "efbe43f90271760eca861dd8d2cbde6dfb42ec0b",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
