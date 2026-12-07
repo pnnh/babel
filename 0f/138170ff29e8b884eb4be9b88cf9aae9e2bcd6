@@ -1,0 +1,52 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/src/fastpath/FastCorrector.cpp
+  h_6465a203f88bd5 9-10,137,161,171,173-175,179,181-183,192-224,228,232,288-294
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 20-21
+babel/src/fastpath/PinyinTrie.cpp
+  h_6465a203f88bd5 299-335
+babel/src/fastpath/PinyinTrie.h
+  h_6465a203f88bd5 5,31-37,58-62
+babel/src/fastpath/UnspacedDpSegmenter.cpp
+  h_6465a203f88bd5 1-145
+babel/src/fastpath/UnspacedDpSegmenter.h
+  h_6465a203f88bd5 1-44
+specs/019-unspaced-dp-segmentation/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/019-unspaced-dp-segmentation/contracts/unspaced-dp-segmentation-contract.md
+  h_6465a203f88bd5 1-63
+specs/019-unspaced-dp-segmentation/data-model.md
+  h_6465a203f88bd5 1-69
+specs/019-unspaced-dp-segmentation/plan.md
+  h_6465a203f88bd5 1-101
+specs/019-unspaced-dp-segmentation/quickstart.md
+  h_6465a203f88bd5 1-37
+specs/019-unspaced-dp-segmentation/research.md
+  h_6465a203f88bd5 1-77
+specs/019-unspaced-dp-segmentation/spec.md
+  h_6465a203f88bd5 1-112
+specs/019-unspaced-dp-segmentation/tasks.md
+  h_6465a203f88bd5 1-146
+tests/fastpath/FastCorrectorRealDictionaryPerformanceTest.cpp
+  h_6465a203f88bd5 4,17,19-22,25,27,144-310
+tests/fastpath/FastCorrectorTest.cpp
+  h_6465a203f88bd5 41,44-49,323-461
+tests/fastpath/PinyinTrieTest.cpp
+  h_6465a203f88bd5 113-151
+tests/fastpath/UnspacedDpSegmenterTest.cpp
+  h_6465a203f88bd5 1-109
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 210,212,216-217,224,227,233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f138170ff29e8b884eb4be9b88cf9aae9e2bcd6",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
