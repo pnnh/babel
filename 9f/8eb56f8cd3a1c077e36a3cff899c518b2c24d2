@@ -1,0 +1,50 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+README.md
+  h_6465a203f88bd5 163-167,171
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 114
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 41
+babel/src/session/ImeKeyEvent.cpp
+  h_6465a203f88bd5 1-222
+babel/src/session/ImeKeyEvent.h
+  h_6465a203f88bd5 1-59
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 712,789,801-802,804-809,1152-1182,1185,1187-1206,1234,1236,1244-1245,1261,1275-1276,1295-1296,1329-1332,1339,1341-1343,1350-1356,1363,1365-1369,1376-1388,1394,1397-1398,1407-1439,1443-1446,1451-1468,1472-1476,1478-1479,1492-1494,1500,1504,1510-1513,1515
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 21,180,182-183,326,328-329
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 18,60,99-108,153-155,158
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 17,248,261-262
+specs/022-ime-cursor-editing-and-stale-sync/checklists/requirements.md
+  h_6465a203f88bd5 1-22
+specs/022-ime-cursor-editing-and-stale-sync/data-model.md
+  h_6465a203f88bd5 1-77
+specs/022-ime-cursor-editing-and-stale-sync/plan.md
+  h_6465a203f88bd5 1-113
+specs/022-ime-cursor-editing-and-stale-sync/quickstart.md
+  h_6465a203f88bd5 1-31
+specs/022-ime-cursor-editing-and-stale-sync/research.md
+  h_6465a203f88bd5 1-61
+specs/022-ime-cursor-editing-and-stale-sync/spec.md
+  h_6465a203f88bd5 1-127
+specs/022-ime-cursor-editing-and-stale-sync/tasks.md
+  h_6465a203f88bd5 1-159
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 395-422
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 20,1073-1309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9f8eb56f8cd3a1c077e36a3cff899c518b2c24d2",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
