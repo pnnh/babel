@@ -1,0 +1,70 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/SettingsPanel.qml
+  h_6465a203f88bd5 166-205,208-209
+babel/src/fastpath/HybridContextReranker.cpp
+  h_6465a203f88bd5 1-158
+babel/src/fastpath/HybridContextReranker.h
+  h_6465a203f88bd5 1-39
+babel/src/fastpath/NeuralContextCache.cpp
+  h_6465a203f88bd5 1-189
+babel/src/fastpath/NeuralContextCache.h
+  h_6465a203f88bd5 1-84
+babel/src/fastpath/NeuralContextPredictor.cpp
+  h_6465a203f88bd5 1-249
+babel/src/fastpath/NeuralContextPredictor.h
+  h_6465a203f88bd5 1-74
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 23,172-178,180,221-224,238-287,663-676,837
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 14-15,75-79,119-124,130-133,238-239,248,274,276
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 86-91,134-135
+babel/src/slowpath/ModelCatalog.cpp
+  h_6465a203f88bd5 51-56,61,64,69
+babel/src/slowpath/ModelCatalog.h
+  h_6465a203f88bd5 44-45
+babel/src/slowpath/ModelPaths.cpp
+  h_6465a203f88bd5 60-69,84-89,92-95,97-104,110-121
+babel/src/slowpath/ModelPaths.h
+  h_6465a203f88bd5 4-5,10-11,14-20,24,27,29-32,34-42
+specs/016-neural-context-reranker/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/016-neural-context-reranker/contracts/neural-reranker-contract.md
+  h_6465a203f88bd5 1-51
+specs/016-neural-context-reranker/data-model.md
+  h_6465a203f88bd5 1-79
+specs/016-neural-context-reranker/plan.md
+  h_6465a203f88bd5 1-115
+specs/016-neural-context-reranker/quickstart.md
+  h_6465a203f88bd5 1-48
+specs/016-neural-context-reranker/research.md
+  h_6465a203f88bd5 1-75
+specs/016-neural-context-reranker/spec.md
+  h_6465a203f88bd5 1-115
+specs/016-neural-context-reranker/tasks.md
+  h_6465a203f88bd5 1-127
+tests/fastpath/HybridContextRerankerTest.cpp
+  h_6465a203f88bd5 1-257
+tests/fastpath/NeuralContextCacheTest.cpp
+  h_6465a203f88bd5 1-254
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 15-16,707-871
+tests/slowpath/LlmEngineGenerateTest.cpp
+  h_6465a203f88bd5 114-139
+tests/slowpath/ModelCatalogTest.cpp
+  h_6465a203f88bd5 39,42-48,52-58,63,70,89-94,106-108,173,180-181
+tests/slowpath/ModelPathsTest.cpp
+  h_6465a203f88bd5 15,18-20,23,26,42-55,62,75,103-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "808e6bb27d00fa98cb13dd07b6dbc16981996d63",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
