@@ -1,0 +1,46 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/Main.qml
+  h_6465a203f88bd5 4
+babel/main.cpp
+  h_6465a203f88bd5 114-115,125,132
+babel/src/CMakeLists.txt
+  h_6465a203f88bd5 1-2
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 38
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 30-31,84-85,183,297
+specs/012-remove-floating-window/checklists/requirements.md
+  h_6465a203f88bd5 1-35
+specs/012-remove-floating-window/contracts/qml-cpp-session-interface-delta.md
+  h_6465a203f88bd5 1-40
+specs/012-remove-floating-window/data-model.md
+  h_6465a203f88bd5 1-42
+specs/012-remove-floating-window/plan.md
+  h_6465a203f88bd5 1-118
+specs/012-remove-floating-window/quickstart.md
+  h_6465a203f88bd5 1-49
+specs/012-remove-floating-window/research.md
+  h_6465a203f88bd5 1-38
+specs/012-remove-floating-window/spec.md
+  h_6465a203f88bd5 1-96
+specs/012-remove-floating-window/tasks.md
+  h_6465a203f88bd5 1-138
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 410,414
+tests/session/ModelUnavailableTest.cpp
+  h_6465a203f88bd5 13,15,24,39
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 564,574-575,598,644
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "298a4b25a53688935bdc61b6ec7c48139763625c",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
