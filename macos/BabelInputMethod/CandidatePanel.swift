@@ -1,6 +1,6 @@
 import Cocoa
 
-/// 原生 AppKit 非激活双层毛玻璃候选面板（上层：整句预览与学习提示；下层：当前词 1–9 手动纠偏）
+/// 原生 AppKit 非激活双层毛玻璃候选面板（上层：英文主输出预览与简短中文核对句；下层：当前词 1–9 手动纠偏）
 @MainActor
 public final class CandidatePanel {
     public static let shared = CandidatePanel()
@@ -147,7 +147,7 @@ public final class CandidatePanel {
                 tipLabel.stringValue = ""
                 tipLabel.isHidden = true
             } else {
-                tipLabel.stringValue = "💡 \(learningTip)"
+                tipLabel.stringValue = "中文：\(learningTip)"
                 tipLabel.isHidden = false
             }
             previewStackView.isHidden = false

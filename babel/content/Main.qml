@@ -62,7 +62,7 @@ QtObject {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Enter 确认 · 空格分词 · 1–9 选词 · -/= 翻页 · Esc 收起"
+                            text: "Enter 交英文 · Alt+Enter 交中文 · 空格分词 · 1–9/Tab 选词"
                             color: "#8e94a0"
                             font.pixelSize: 11
                         }
@@ -148,7 +148,8 @@ QtObject {
                                 }
                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                     event.accepted = true
-                                    SessionController.confirmWorkbench()
+                                    const commitSecondaryChinese = (event.modifiers & Qt.AltModifier) !== 0
+                                    SessionController.confirmWorkbench(commitSecondaryChinese)
                                     updatingFromController = true
                                     clear()
                                     updatingFromController = false
@@ -363,7 +364,7 @@ QtObject {
                         }
                     }
 
-                    // 慢流标准中文预览 + 学习提示
+                    // 慢流标准英文主输出预览 + 中文核对提示
                     Column {
                         width: parent.width
                         spacing: 4
@@ -371,7 +372,7 @@ QtObject {
                             width: parent.width
                             spacing: 8
                             Text {
-                                text: "慢流 AI 标准中文译写"
+                                text: "慢流 AI 标准英文译写"
                                 color: "#9aa3b2"
                                 font.pixelSize: 12
                             }
@@ -394,10 +395,11 @@ QtObject {
                                 color: SessionController.modelAvailable ? "#ffffff" : "#888888"
                                 text: {
                                     if (!SessionController.modelAvailable) {
-                                        return "标准中文生成功能不可用（回车将回退提交快流规整化结果）"
+                                        return "标准英文生成功能不可用（回车将回退提交快流规整化结果）"
                                     }
                                     if (SessionController.outputPreviewState === "Debouncing"
-                                            || SessionController.outputPreviewState === "Generating") {
+                                            || SessionController.outputPreviewState === "Generating"
+                                            || SessionController.outputPreviewState === "Stale") {
                                         return SessionController.outputPreviewText.length > 0
                                                 ? SessionController.outputPreviewText + "（生成中…）"
                                                 : "生成中…"
@@ -413,7 +415,7 @@ QtObject {
                             color: "#b7c0ce"
                             font.pixelSize: 12
                             wrapMode: Text.WordWrap
-                            text: SessionController.learningTipText
+                            text: SessionController.learningTipVisible ? ("中文核对：" + SessionController.learningTipText) : ""
                         }
                     }
 
@@ -436,7 +438,7 @@ QtObject {
                             MouseArea {
                                 anchors.fill: parent
                                 onClicked: {
-                                    SessionController.confirmWorkbench()
+                                    SessionController.confirmWorkbench(false)
                                     workbenchInput.updatingFromController = true
                                     workbenchInput.clear()
                                     workbenchInput.updatingFromController = false

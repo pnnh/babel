@@ -62,4 +62,10 @@ void DebounceScheduler::markGenerationComplete() {
   // 等待后续 tick() 在防抖窗口到期后重新触发生成。
 }
 
+void DebounceScheduler::reset() {
+  m_pendingInput.clear();
+  m_timerArmed = false;
+  m_state = GenerationState::Idle;
+}
+
 }  // namespace babel::slowpath

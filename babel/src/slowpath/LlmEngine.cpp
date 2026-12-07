@@ -74,38 +74,58 @@ void LlmEngine::releaseModel() {
 #endif
 }
 
-QString LlmEngine::generate(const QString &normalizedInput, bool includeLearningTip) const {
-  if (!m_modelAvailable) {
+QString LlmEngine::generate(const QString &normalizedInput, bool includeLearningTip,
+                            const std::atomic<bool> *cancelFlag) const {
+  if (!m_modelAvailable || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
     return {};
   }
 #if BABEL_HAVE_LLAMA_CPP
+  std::lock_guard<std::mutex> generateLock(m_generateMutex);
+  if (!m_modelAvailable || !m_ctx || !m_model || (cancelFlag && cancelFlag->load(std::memory_order_acquire))) {
+    return {};
+  }
+
   // 每次生成前清空 KV cache，防止前后调用序列位置重叠累积
   llama_memory_clear(llama_get_memory(m_ctx), true);
 
-  static constexpr char kSystemPrompt[] =
-      "你是一个把中英文混杂或纯英文草稿整理为自然、通顺简体中文表达的助手。"
-      "只输出改写后的标准简体中文句子，不要输出繁体中文，不要添加任何解释或前后缀。"
-      "必须逐成分忠实保留原句中的全部实词与语义要素（包括时间词、否定词、程度副词、动词、量词与中心名词），"
-      "不要漏译实词，不要擅自改变句式，也不要编造原文不存在的分句。"
-      "例如：输入“I today不是很happy”输出“我今天不是很高兴”；"
-      "输入“please send me a letter”输出“请给我寄一封信”。";
+  static constexpr char kEnglishOnlySystemPrompt[] =
+      "你是一个中英混杂草稿转写与英文纠错助手。用户会输入中文、拼音或辅助码混杂草稿，或者存在拼写/语法/冠词/搭配问题的英文草稿。"
+      "你的唯一任务是将其改写为一条完整、自然、地道且语法正确的英文整句。"
+      "严格规则："
+      "1. 必须完整保留原句的全部主语、谓语、宾语、否定词、时态与核心语义，绝不允许删减主句或只输出局部名词短语。"
+      "2. 若原文包含英文，必须检查并修正全部语法与用词错误：包括冠词误用（紧接辅音音素词前误用 an 须改为 a，元音音素前误用 a 须改为 an）、主谓一致、时态、单复数、拼写、连字符、介词与多余大写。"
+      "3. 只输出这一条最终英文整句本身，不要输出中文，不要添加任何解释或前后缀。\n"
+      "示例：\n"
+      "输入：我 today不是很happy\n"
+      "输出：I'm not very happy today.\n"
+      "输入：没有吃饭也会饿为什么\n"
+      "输出：Why do I feel hungry even without eating?\n"
+      "输入：she want buy an book yesterday\n"
+      "输出：She wanted to buy a book yesterday.";
 
-  static constexpr char kLearningTipInstructionSuffix[] =
-      "完成标准中文译写结果后，你还必须紧接着原样输出标记"
-      "\"<<<EN_TIP>>>\"，然后在该标记之后输出一句与原始草稿语义相关的地道"
-      "英文表达建议；这句英文表达建议只能是地道英文表达本身，不得附加任何语法"
-      "点讲解、解释或其他说明文字；除了"
-      "\"标准中文译写结果 + <<<EN_TIP>>> + 英文表达建议\" 这三段内容之外，"
-      "不得输出任何其他文字。";
+  static constexpr char kEnglishWithZhGlossSystemPrompt[] =
+      "你是一个中英混杂草稿转写与英文纠错助手。用户会输入中文、拼音或辅助码混杂草稿，或者存在拼写/语法/冠词/搭配问题的英文草稿。"
+      "请严格按“完整英文整句<<<ZH_GLOSS>>>简短简体中文核对句”格式输出两段内容："
+      "1. 分隔符 <<<ZH_GLOSS>>> 之前：必须是一条完整、自然、地道且语法正确的英文整句，完整保留原句主语、谓语、宾语、否定与时态语义；若原文包含英文，必须修正冠词误用（紧接辅音音素词前误用 an 须改为 a，元音音素前误用 a 须改为 an）、主谓一致、时态、单复数、拼写、连字符、搭配与多余大写，绝不允许遗漏主句或退化为局部短语。"
+      "2. 紧接着原样输出分隔符 <<<ZH_GLOSS>>> 。"
+      "3. 分隔符之后：输出一句简短、自然的简体中文语义核对句，仅用于帮助用户确认英文输出是否忠实于原意。"
+      "4. 除上述两段与分隔符之外，禁止输出任何解释、标号或多余文字。\n"
+      "示例：\n"
+      "输入：我 today不是很happy\n"
+      "输出：I'm not very happy today.<<<ZH_GLOSS>>>我今天不是很高兴。\n"
+      "输入：没有吃饭也会饿为什么\n"
+      "输出：Why do I feel hungry even without eating?<<<ZH_GLOSS>>>为什么没吃饭还会觉得饿？\n"
+      "输入：she want buy an book yesterday\n"
+      "输出：She wanted to buy a book yesterday.<<<ZH_GLOSS>>>她昨天想买一本书。";
 
   const std::string effectiveSystemPrompt =
-      includeLearningTip ? std::string(kSystemPrompt) + kLearningTipInstructionSuffix : std::string(kSystemPrompt);
+      includeLearningTip ? std::string(kEnglishWithZhGlossSystemPrompt) : std::string(kEnglishOnlySystemPrompt);
   const std::string prompt = std::string("<|im_start|>system\n") + effectiveSystemPrompt + "<|im_end|>\n" +
                              "<|im_start|>user\n" + normalizedInput.toStdString() + "<|im_end|>\n" +
                              "<|im_start|>assistant\n";
 
   const auto genStart = std::chrono::steady_clock::now();
-  spdlog::info("[SlowPath] Generate start (learningTip={}): input='{}'", includeLearningTip,
+  spdlog::info("[SlowPath] Generate start (zhGloss={}): input='{}'", includeLearningTip,
                normalizedInput.toStdString());
 
   const llama_vocab *vocab = llama_model_get_vocab(m_model);
@@ -119,15 +139,24 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
   }
   tokens.resize(static_cast<std::size_t>(nTokens));
 
+  if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+    spdlog::info("[SlowPath] Generate cancelled before prompt decode");
+    return {};
+  }
+
   llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
   if (llama_decode(m_ctx, batch) != 0) {
     spdlog::error("LlmEngine: 提示词 llama_decode 失败");
     return {};
   }
+  if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+    spdlog::info("[SlowPath] Generate cancelled after prompt decode");
+    return {};
+  }
 
   constexpr int kMaxOutputTokens = 256;
-  constexpr int kMaxOutputTokensWithLearningTip = 400;
-  const int effectiveMaxOutputTokens = includeLearningTip ? kMaxOutputTokensWithLearningTip : kMaxOutputTokens;
+  constexpr int kMaxOutputTokensWithGloss = 360;
+  const int effectiveMaxOutputTokens = includeLearningTip ? kMaxOutputTokensWithGloss : kMaxOutputTokens;
 
   auto sparams = llama_sampler_chain_default_params();
   llama_sampler *smpl = llama_sampler_chain_init(sparams);
@@ -136,6 +165,12 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
 
   std::string result;
   for (int i = 0; i < effectiveMaxOutputTokens; ++i) {
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+      spdlog::info("[SlowPath] Generate cancelled at token {}", i);
+      llama_sampler_free(smpl);
+      return {};
+    }
+
     const llama_token nextToken = llama_sampler_sample(smpl, m_ctx, -1);
     if (llama_vocab_is_eog(vocab, nextToken)) {
       break;
@@ -152,6 +187,11 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
     if (llama_decode(m_ctx, nextBatch) != 0) {
       break;
     }
+    if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+      spdlog::info("[SlowPath] Generate cancelled after token decode {}", i);
+      llama_sampler_free(smpl);
+      return {};
+    }
   }
 
   llama_sampler_free(smpl);
@@ -162,6 +202,7 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
 #else
   Q_UNUSED(normalizedInput);
   Q_UNUSED(includeLearningTip);
+  Q_UNUSED(cancelFlag);
   return {};
 #endif
 }

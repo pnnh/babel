@@ -40,6 +40,9 @@ class DebounceScheduler {
   /// 若期间已有新输入（处于 Stale），则保持 Stale，交由后续 tick() 重新触发。
   void markGenerationComplete();
 
+  /// 清空待触发挂起输入并重置为空闲态（保留 `m_generationInFlight` 待在飞任务回调归位）。
+  void reset();
+
   babel::session::GenerationState state() const { return m_state; }
 
  private:

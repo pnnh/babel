@@ -129,7 +129,7 @@ Rectangle {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "学习提示气泡（默认开启）"
+                text: "中文核对提示（全档位默认开启）"
                 color: "#aaaaaa"
                 font.pixelSize: 12
             }

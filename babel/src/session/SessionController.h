@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -152,6 +154,8 @@ class SessionController : public QObject {
     return m_neuralContextCache;
   }
   void setDebounceScheduler(std::unique_ptr<babel::slowpath::DebounceScheduler> scheduler);
+  /// 供测试初始化直连 `onSlowPathTriggered` 的防抖调度器（不启动后台定时器）。
+  void enableSlowPathTriggering(int debounceWindowMs = 0);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
   void setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer);
 
@@ -197,8 +201,8 @@ class SessionController : public QObject {
   Q_INVOKABLE bool dismissCandidates();
   /// 响应 Dock 激活请求弹出并前置主窗口
   Q_INVOKABLE void requestShowMainWindow();
-  /// 左侧内嵌测试台按回车确认：写剪贴板与已确认输出/历史区、清空输入草稿并保持主窗口打开
-  Q_INVOKABLE void confirmWorkbench();
+  /// 左侧内嵌测试台按回车确认：默认提交英文主句，`commitSecondaryChinese == true` 时提交中文核对句
+  Q_INVOKABLE void confirmWorkbench(bool commitSecondaryChinese = false);
   /// 清空左侧内嵌测试台的已确认输出与历史记录
   Q_INVOKABLE void clearWorkbenchHistory();
   /// 重置当前输入法整句混合缓冲会话
@@ -265,7 +269,8 @@ class SessionController : public QObject {
  private:
   void clearImeBuffersOnly();
   void syncImeComposingPipeline();
-  std::string resolveCurrentImePreviewText() const;
+  std::string resolveCurrentImePreviewText(bool commitSecondaryChinese = false) const;
+  void cancelInFlightSlowPath();
   const babel::fastpath::PinyinLatticeCell *anchoredCell() const;
   const babel::fastpath::PinyinLatticeCell *activeCandidateCell() const;
   void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
@@ -327,6 +332,8 @@ class SessionController : public QObject {
   std::string m_imeComposingText;
   int m_imeCursorPosition = 0;
   QString m_lastSlowPathInput;
+  std::uint64_t m_slowPathGenerationSeq = 0;
+  std::shared_ptr<std::atomic<bool>> m_activeSlowPathCancel;
   std::vector<QString> m_overrideTokens;
   std::vector<QString> m_manualOverrides;
   QString m_debugPreviewText;

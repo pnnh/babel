@@ -467,6 +467,11 @@ void SessionController::setDebounceScheduler(std::unique_ptr<babel::slowpath::De
   m_debounceScheduler = std::move(scheduler);
 }
 
+void SessionController::enableSlowPathTriggering(int debounceWindowMs) {
+  m_debounceScheduler = std::make_unique<babel::slowpath::DebounceScheduler>(
+      std::chrono::milliseconds(debounceWindowMs), [this](const QString &snapshot) { onSlowPathTriggered(snapshot); });
+}
+
 void SessionController::setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine) {
   m_modelAvailable = engine && engine->modelAvailable();
   m_llmEngine = std::move(engine);
@@ -649,6 +654,11 @@ void SessionController::applyModelSwitchResult(std::shared_ptr<babel::slowpath::
   m_modelAvailable = success;
   if (success) {
     m_modelRuntimeState.currentModelPath = finalModelPath;
+    m_lastSlowPathInput.clear();
+    cancelInFlightSlowPath();
+    if (m_debounceScheduler) {
+      m_debounceScheduler->reset();
+    }
     const auto &history = m_modelRuntimeState.fallbackHistory;
     if (std::find(history.begin(), history.end(), finalModelPath) == history.end()) {
       m_modelRuntimeState.fallbackHistory.push_back(finalModelPath);
@@ -694,6 +704,10 @@ QString SessionController::outputPreviewState() const {
 }
 
 void SessionController::resetSessionData() {
+  cancelInFlightSlowPath();
+  if (m_debounceScheduler) {
+    m_debounceScheduler->reset();
+  }
   m_rawDraft = RawDraftText{};
   m_normalizedCandidate = NormalizedCandidateText{};
   m_outputPreview = StandardOutputPreview{};
@@ -787,6 +801,10 @@ void SessionController::refreshNormalizedAndSlowPath() {
 
   if (text.isEmpty()) {
     m_lastSlowPathInput.clear();
+    cancelInFlightSlowPath();
+    if (m_debounceScheduler) {
+      m_debounceScheduler->reset();
+    }
     m_outputPreview = StandardOutputPreview{};
     m_learningTipText = QString();
     m_learningTipVisible = false;
@@ -803,6 +821,7 @@ void SessionController::refreshNormalizedAndSlowPath() {
     const QString slowPathInput = m_fastCorrector ? m_normalizedCandidate.content : text;
     if (m_outputPreview.generationState == GenerationState::Idle || slowPathInput != m_lastSlowPathInput) {
       m_lastSlowPathInput = slowPathInput;
+      cancelInFlightSlowPath();
       m_debounceScheduler->onInputChanged(slowPathInput);
       m_outputPreview.generationState = m_debounceScheduler->state();
       emit outputPreviewStateChanged();
@@ -1027,9 +1046,21 @@ void SessionController::requestShowMainWindow() {
   emit mainWindowActivateRequested();
 }
 
-void SessionController::confirmWorkbench() {
+void SessionController::cancelInFlightSlowPath() {
+  if (m_activeSlowPathCancel) {
+    m_activeSlowPathCancel->store(true, std::memory_order_release);
+    m_activeSlowPathCancel.reset();
+  }
+  ++m_slowPathGenerationSeq;
+}
+
+void SessionController::confirmWorkbench(bool commitSecondaryChinese) {
   QString resolved;
-  if (m_outputPreview.generationState == GenerationState::Ready && !m_outputPreview.content.isEmpty()) {
+  if (commitSecondaryChinese && m_outputPreview.generationState == GenerationState::Ready && m_learningTipVisible &&
+      !m_learningTipText.isEmpty()) {
+    resolved = m_learningTipText;
+  } else if (!commitSecondaryChinese && m_outputPreview.generationState == GenerationState::Ready &&
+             !m_outputPreview.content.isEmpty()) {
     resolved = m_outputPreview.content;
   } else if (!m_normalizedCandidate.content.isEmpty()) {
     resolved = m_normalizedCandidate.content;
@@ -1094,29 +1125,25 @@ void SessionController::onSlowPathTriggered(const QString &inputSnapshot) {
   std::shared_ptr<babel::slowpath::LlmEngine> engine = m_llmEngine;
   QPointer<SessionController> self(this);
 
-  // 005-learning-tip-generation（T009，data-model.md 三.4/四，FR-008/FR-009）：
-  // 在启动后台线程**之前**（主线程）计算是否请求学习提示——"开关开启 AND
-  // 当前档位为中/高配"，低配/未知档位恒为 false，与开关状态无关（FR-009），
-  // 不新增独立查表函数，内联布尔表达式。
-  const auto currentTier =
-      babel::slowpath::ModelCatalog::classifyTierByFileName(QString::fromStdString(
-          m_modelRuntimeState.currentModelPath.filename().string()));
-  const bool wantLearningTip =
-      m_learningTipEnabled && (currentTier == babel::slowpath::ModelDescriptor::TierHint::Medium ||
-                                currentTier == babel::slowpath::ModelDescriptor::TierHint::High);
+  // 023-english-primary-slowpath：所有可用模型档位（Low 3B / Medium 7B / High 14B）均受
+  // `m_learningTipEnabled` 控制，默认开启英文主输出 + 简短简体中文语义核对句。
+  const bool wantLearningTip = m_learningTipEnabled;
+  cancelInFlightSlowPath();
+  auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+  m_activeSlowPathCancel = cancelFlag;
+  const std::uint64_t generationSeq = m_slowPathGenerationSeq;
 
-  std::thread([self, engine, inputSnapshot, wantLearningTip]() {
-    const QString generated = engine->generate(inputSnapshot, wantLearningTip);
+  std::thread([self, engine, inputSnapshot, wantLearningTip, cancelFlag, generationSeq]() {
+    const QString generated = engine->generate(inputSnapshot, wantLearningTip, cancelFlag.get());
     if (!self) {
       return;
     }
-    // 005-learning-tip-generation（T009，data-model.md 三.4）：wantLearningTip
-    // 为 true 时在同一后台线程内调用 parseLearningTipOutput()（纯函数、线程
-    // 安全）切分双段输出；为 false 时标准输出即整段 generated，不涉及学习提示。
+    // wantLearningTip 为 true 时按 `<<<ZH_GLOSS>>>` 切分英文主输出与中文核对句；
+    // 若已取消则主线程回调直接丢弃，仅归位调度器在飞标志防止死锁。
     QString standardOutput = generated;
     QString learningTip;
     bool learningTipPresent = false;
-    if (wantLearningTip) {
+    if (wantLearningTip && !cancelFlag->load(std::memory_order_acquire)) {
       const ParsedLearningTipOutput parsed = parseLearningTipOutput(generated);
       standardOutput = parsed.standardOutput;
       learningTip = parsed.learningTip;
@@ -1124,20 +1151,33 @@ void SessionController::onSlowPathTriggered(const QString &inputSnapshot) {
     }
     QMetaObject::invokeMethod(
         self.data(),
-        [self, standardOutput, learningTip, learningTipPresent]() {
+        [self, standardOutput, learningTip, learningTipPresent, cancelFlag, generationSeq]() {
           if (!self) {
             return;
           }
+          if (self->m_debounceScheduler) {
+            self->m_debounceScheduler->markGenerationComplete();
+          }
+          const bool discarded = cancelFlag->load(std::memory_order_acquire) ||
+                                 (generationSeq != self->m_slowPathGenerationSeq) ||
+                                 self->m_rawDraft.content.isEmpty();
+          if (discarded) {
+            const auto nextState = self->m_debounceScheduler ? self->m_debounceScheduler->state()
+                                                             : babel::session::GenerationState::Idle;
+            if (self->m_outputPreview.generationState != nextState) {
+              self->m_outputPreview.generationState = nextState;
+              emit self->outputPreviewStateChanged();
+            }
+            return;
+          }
+
+          self->m_activeSlowPathCancel.reset();
           self->m_outputPreview.content = standardOutput;
           self->m_outputPreview.readyAt = std::chrono::system_clock::now();
           self->m_learningTipText = learningTipPresent ? learningTip : QString();
           self->m_learningTipVisible = learningTipPresent;
-          if (self->m_debounceScheduler) {
-            self->m_debounceScheduler->markGenerationComplete();
-            self->m_outputPreview.generationState = self->m_debounceScheduler->state();
-          } else {
-            self->m_outputPreview.generationState = babel::session::GenerationState::Ready;
-          }
+          self->m_outputPreview.generationState =
+              self->m_debounceScheduler ? self->m_debounceScheduler->state() : babel::session::GenerationState::Ready;
           emit self->outputPreviewTextChanged();
           emit self->outputPreviewStateChanged();
           emit self->learningTipTextChanged();
@@ -1240,6 +1280,10 @@ void SessionController::clearImeBuffersOnly() {
 }
 
 void SessionController::resetImeSession() {
+  cancelInFlightSlowPath();
+  if (m_debounceScheduler) {
+    m_debounceScheduler->reset();
+  }
   const bool hadSessionContent =
       !m_imeComposingText.empty() || m_imeCursorPosition != 0 || !m_rawDraft.content.isEmpty() ||
       !m_outputPreview.content.isEmpty();
@@ -1277,8 +1321,13 @@ void SessionController::syncImeComposingPipeline() {
   emit imeCompositionChanged();
 }
 
-std::string SessionController::resolveCurrentImePreviewText() const {
-  if (m_outputPreview.generationState == GenerationState::Ready && !m_outputPreview.content.isEmpty()) {
+std::string SessionController::resolveCurrentImePreviewText(bool commitSecondaryChinese) const {
+  if (commitSecondaryChinese && m_outputPreview.generationState == GenerationState::Ready && m_learningTipVisible &&
+      !m_learningTipText.isEmpty()) {
+    return m_learningTipText.toStdString();
+  }
+  if (!commitSecondaryChinese && m_outputPreview.generationState == GenerationState::Ready &&
+      !m_outputPreview.content.isEmpty()) {
     return m_outputPreview.content.toStdString();
   }
   if (!m_normalizedCandidate.content.isEmpty()) {
@@ -1353,7 +1402,11 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
                                    hasImeModifier(event.modifiers, ImeModifier::Alt) &&
                                    !hasImeModifier(event.modifiers, ImeModifier::Shift) &&
                                    (event.key == ImeKey::Left || event.key == ImeKey::Right);
-  if (hasCtrlOrMeta || (hasImeModifier(event.modifiers, ImeModifier::Alt) && !isComposingWordJump)) {
+  const bool isComposingAltEnter = !m_imeComposingText.empty() && !hasCtrlOrMeta &&
+                                   hasImeModifier(event.modifiers, ImeModifier::Alt) &&
+                                   !hasImeModifier(event.modifiers, ImeModifier::Shift) &&
+                                   event.key == ImeKey::Enter;
+  if (hasCtrlOrMeta || (hasImeModifier(event.modifiers, ImeModifier::Alt) && !isComposingWordJump && !isComposingAltEnter)) {
     if (!m_imeComposingText.empty()) {
       resetImeSession();
     }
@@ -1395,11 +1448,11 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyEvent(const Im
   }
 
   if (event.key == ImeKey::Enter) {
-    // 无论光标位于句中还是句尾，按 Enter 均提交当前整句最终预览文本
+    // 默认 Enter 提交地道英文整句；Alt/Option+Enter 提交简短中文核对句（未就绪时均安全回退快流）
     babel::ipc::KeyDownResponsePayload commitResp;
     commitResp.consumed = true;
     commitResp.action = "COMMIT_TEXT";
-    commitResp.commitText = resolveCurrentImePreviewText();
+    commitResp.commitText = resolveCurrentImePreviewText(isComposingAltEnter);
     resetImeSession();
     return finishWithLog(std::move(commitResp));
   }

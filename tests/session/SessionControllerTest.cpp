@@ -370,9 +370,11 @@ TEST(SessionControllerTest, LearningTipVisibleAndTextConsistencyInvariantHoldsAf
   SessionController controller;
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
 
-  // FR-004"不得出现标准中文译写失败、但学习提示仍展示内容的不一致状态"对应
-  // 的最小可确定性断言子集：learningTipVisible() 为 true 当且仅当
-  // learningTipText() 非空。
+  // 023：未就绪/模型不可用状态下工作台确认（默认/Alt）与 IMKit Enter/Alt+Enter 均安全回退快流
+  controller.setLearningTipEnabled(true);
+  EXPECT_TRUE(controller.learningTipEnabled());
+
+  // 023：learningTipVisible() 为 true 当且仅当 learningTipText() 非空。
   EXPECT_EQ(controller.learningTipVisible(), !controller.learningTipText().isEmpty());
 }
 
@@ -1306,4 +1308,130 @@ TEST(SessionControllerTest, CrossPlatformKeyTranslationWordJumpHomeEndForwardDel
   EXPECT_TRUE(delLast.consumed);
   EXPECT_EQ(delLast.previewState, "Idle");
   EXPECT_TRUE(delLast.markedText.empty());
+}
+
+TEST(SessionControllerTest, EnglishPrimaryEnterAndAltEnterCommitWithFallbackAndSlowPathCancellation) {
+  ensureCoreApplication();
+
+  // 1) 空闲态 Option/Alt+Enter 一律透传宿主，不拦截
+  {
+    SessionController idleController;
+    idleController.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
+    EXPECT_FALSE(idleController.handleImeKeyDown(36, "\r", 1 << 19).consumed);
+    EXPECT_FALSE(idleController.handleImeKeyDown(76, "\r", 1 << 19).consumed);
+  }
+
+  // 2) 模型不可用（未就绪/无慢流）时 Enter 与 Alt+Enter 均安全回退快流规整文本
+  {
+    std::vector<std::string> log;
+    SessionController controller;
+    controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+        std::vector<babel::fastpath::DictionaryEntry>{
+            {1, "我", "wo", "w", 5000.0, "wo"},
+        },
+        babel::fastpath::EnglishWordList::fromWords({"today"})));
+    controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
+
+    controller.submitKeystrokes(QStringLiteral("wo today"), 8);
+    controller.confirmWorkbench(true);  // Alt+Enter 回退
+    ASSERT_EQ(log.size(), 1u);
+    EXPECT_EQ(log.back(), "clipboard:wo today");
+
+    controller.handleImeKeyDown(0, "w");
+    controller.handleImeKeyDown(0, "o");
+    controller.handleImeKeyDown(48, "", 0);  // Tab -> 我
+    const auto fallbackIme = controller.handleImeKeyDown(36, "\r", 1 << 19);
+    EXPECT_TRUE(fallbackIme.consumed);
+    EXPECT_EQ(fallbackIme.action, "COMMIT_TEXT");
+    EXPECT_EQ(fallbackIme.commitText, "我");
+  }
+
+  // 3) 若本地存在 3B/默认模型，完整验证：全档位输出中文核对、Enter 交英文、Alt+Enter 交中文、重置取消防污染
+  const auto modelPath = babel::slowpath::ModelPaths::conventionalModelFilePath();
+  auto engine = std::make_shared<babel::slowpath::LlmEngine>(modelPath);
+  if (!engine->modelAvailable()) {
+    return;
+  }
+
+  std::vector<std::string> log;
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
+  controller.setLlmEngine(engine);
+  controller.enableSlowPathTriggering(0);
+  controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
+
+  // 3a) 验证 IMKit Enter (英文主句) 与 Option+Enter (中文核对句)
+  for (char ch : std::string("please send me a letter.")) {
+    controller.handleImeKeyDown(0, std::string(1, ch));
+  }
+  controller.pollSlowPath();
+  ASSERT_TRUE(pumpEventsUntil(
+      [&controller]() { return controller.outputPreviewState() == QStringLiteral("Ready"); },
+      std::chrono::seconds(20)));
+  const std::string primaryEn = controller.outputPreviewText().toStdString();
+  const std::string secondaryZh = controller.learningTipText().toStdString();
+  ASSERT_FALSE(primaryEn.empty());
+  ASSERT_TRUE(controller.learningTipVisible());
+  ASSERT_FALSE(secondaryZh.empty());
+
+  const auto commitEn = controller.handleImeKeyDown(36, "\r", 0);
+  EXPECT_TRUE(commitEn.consumed);
+  EXPECT_EQ(commitEn.action, "COMMIT_TEXT");
+  EXPECT_EQ(commitEn.commitText, primaryEn);
+
+  // 重新输入并测试 Option+Enter 提交中文核对句 + 工作台 confirmWorkbench(true)
+  for (char ch : std::string("please send me a letter.")) {
+    controller.handleImeKeyDown(0, std::string(1, ch));
+  }
+  controller.pollSlowPath();
+  ASSERT_TRUE(pumpEventsUntil(
+      [&controller]() { return controller.outputPreviewState() == QStringLiteral("Ready"); },
+      std::chrono::seconds(20)));
+  const auto commitZh = controller.handleImeKeyDown(36, "\r", 1 << 19);
+  EXPECT_EQ(commitZh.commitText, controller.learningTipVisible() ? secondaryZh : commitZh.commitText);
+  EXPECT_EQ(commitZh.commitText, secondaryZh);
+
+  controller.submitKeystrokes(QStringLiteral("please send me a letter."), 24);
+  controller.pollSlowPath();
+  ASSERT_TRUE(pumpEventsUntil(
+      [&controller]() { return controller.outputPreviewState() == QStringLiteral("Ready"); },
+      std::chrono::seconds(20)));
+  controller.confirmWorkbench(true);
+  ASSERT_FALSE(log.empty());
+  EXPECT_EQ(log.back(), "clipboard:" + secondaryZh);
+
+  // 3b) 验证 Low (3B) 档位同样生成并展示中文核对提示
+  const auto lowPath = babel::slowpath::ModelPaths::conventionalModelDirectory() /
+                       babel::slowpath::ModelPaths::kLowSlowPathModelFileName;
+  auto lowEngine = std::make_shared<babel::slowpath::LlmEngine>(lowPath);
+  if (lowEngine->modelAvailable()) {
+    SessionController lowController;
+    lowController.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
+    lowController.setLlmEngine(lowEngine);
+    lowController.enableSlowPathTriggering(0);
+    lowController.submitKeystrokes(QStringLiteral("she want buy an book yesterday"), 30);
+    lowController.pollSlowPath();
+    ASSERT_TRUE(pumpEventsUntil(
+        [&lowController]() { return lowController.outputPreviewState() == QStringLiteral("Ready"); },
+        std::chrono::seconds(20)));
+    EXPECT_FALSE(lowController.outputPreviewText().isEmpty());
+    EXPECT_TRUE(lowController.learningTipVisible());
+    EXPECT_FALSE(lowController.learningTipText().isEmpty());
+  }
+
+  // 3c) 在飞取消与防污染验证：触发慢流后立即重置，旧异步结果不得写入新空会话，且随后新会话仍可正常生成
+  controller.submitKeystrokes(QStringLiteral("wo today bu xiang work at all"), 29);
+  controller.pollSlowPath();  // 进入 Generating
+  ASSERT_EQ(controller.outputPreviewState(), QStringLiteral("Generating"));
+  controller.resetImeSession();  // 取消在飞推理并清空会话
+  EXPECT_EQ(controller.outputPreviewState(), QStringLiteral("Idle"));
+  EXPECT_TRUE(controller.outputPreviewText().isEmpty());
+  // 驱动事件循环等旧后台线程彻底返回归位
+  ASSERT_TRUE(pumpEventsUntil(
+      [&controller]() { return controller.outputPreviewState() == QStringLiteral("Idle"); },
+      std::chrono::seconds(10)));
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  EXPECT_TRUE(controller.outputPreviewText().isEmpty());
+  EXPECT_FALSE(controller.learningTipVisible());
 }

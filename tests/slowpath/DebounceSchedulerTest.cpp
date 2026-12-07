@@ -165,3 +165,35 @@ TEST(DebounceSchedulerTest, SetDebounceWindowAffectsNextTickButNotPastTrigger) {
   EXPECT_EQ(scheduler.state(), GenerationState::Generating);
   EXPECT_EQ(triggerCount, 1);
 }
+
+TEST(DebounceSchedulerTest, ResetClearsPendingInputAndReturnsToIdleSafely) {
+  int triggerCount = 0;
+  DebounceScheduler scheduler(std::chrono::milliseconds(100), [&](const QString &) { ++triggerCount; });
+  const auto t0 = std::chrono::steady_clock::now();
+
+  // 1) Debouncing 状态下 reset：清空待触发内容，后续 tick 不应误触发旧句
+  scheduler.onInputChanged(QStringLiteral("old draft"), t0);
+  ASSERT_EQ(scheduler.state(), GenerationState::Debouncing);
+  scheduler.reset();
+  EXPECT_EQ(scheduler.state(), GenerationState::Idle);
+  scheduler.tick(t0 + std::chrono::milliseconds(500));
+  EXPECT_EQ(triggerCount, 0);
+
+  // 2) Generating -> Stale 状态下 reset：在飞标未归位前即使重新输入也不得重入触发
+  scheduler.onInputChanged(QStringLiteral("first"), t0 + std::chrono::milliseconds(600));
+  scheduler.tick(t0 + std::chrono::milliseconds(750));
+  ASSERT_EQ(scheduler.state(), GenerationState::Generating);
+  ASSERT_EQ(triggerCount, 1);
+  scheduler.onInputChanged(QStringLiteral("second"), t0 + std::chrono::milliseconds(760));
+  ASSERT_EQ(scheduler.state(), GenerationState::Stale);
+  scheduler.reset();
+  EXPECT_EQ(scheduler.state(), GenerationState::Idle);
+
+  scheduler.onInputChanged(QStringLiteral("new session"), t0 + std::chrono::milliseconds(770));
+  scheduler.tick(t0 + std::chrono::milliseconds(900));
+  EXPECT_EQ(triggerCount, 1);  // 在飞保护依然有效
+
+  scheduler.markGenerationComplete();
+  scheduler.tick(t0 + std::chrono::milliseconds(910));
+  EXPECT_EQ(triggerCount, 2);
+}

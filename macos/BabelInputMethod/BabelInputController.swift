@@ -99,13 +99,13 @@ public class BabelInputController: IMKInputController {
         let keyCode = Int(event.keyCode)
 
         // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传；
-        // 例外：预编辑态下仅按 Option+←/→（无 Command/Control）时放行给后端执行按词跳转
+        // 例外：预编辑态下仅按 Option+←/→（按词跳转）或 Option+Enter（提交中文核对句）且无 Command/Control 时放行给后端
         let unsupportedMods = event.modifierFlags.intersection([.command, .control, .option])
-        let isComposingWordJump = hasMarkedText
+        let isComposingAltShortcut = hasMarkedText
             && event.modifierFlags.intersection([.command, .control]).isEmpty
             && event.modifierFlags.contains(.option)
-            && (keyCode == 123 || keyCode == 124)
-        if !unsupportedMods.isEmpty && !isComposingWordJump {
+            && (keyCode == 123 || keyCode == 124 || keyCode == 36 || keyCode == 76)
+        if !unsupportedMods.isEmpty && !isComposingAltShortcut {
             clearClientMarkedText(client)
             MainActor.assumeIsolated {
                 CandidatePanel.shared.hide()
