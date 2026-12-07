@@ -42,17 +42,13 @@ struct PinyinLatticeCell {
   int tokenStart = 0;         ///< 该 token 在原始输入中的起始 UTF-16 偏移（含）
   int tokenEnd = 0;           ///< 该 token 在原始输入中的结束 UTF-16 偏移（不含）
   QString originalToken;       ///< 用户原始击键产生的该 token 文本
-  QString autoResolvedSurface; ///< 018：分隔符结束后的非英文零歧义自动直出词形
-  QString manualOverride;      ///< 非空时表示用户手动按数字键选定的目标词形，最高优先级覆盖输出
+  QString manualOverride;      ///< 非空时表示用户手动按 Tab 或数字键选定的目标词形，最高优先级覆盖输出
   bool isZeroHitAlphabetic = false;  ///< 纯字母词元在全部开启方案（含渐进前缀规则内）均无命中时为 true
 
-  /// 返回生效词形（`manualOverride > autoResolvedSurface > originalToken`）。
+  /// 返回生效词形（`manualOverride > originalToken`）。
   const QString &effectiveSurface() const {
     if (!manualOverride.isEmpty()) {
       return manualOverride;
-    }
-    if (!autoResolvedSurface.isEmpty()) {
-      return autoResolvedSurface;
     }
     return originalToken;
   }

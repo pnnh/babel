@@ -879,20 +879,18 @@ TEST(SessionControllerTest, MultiSchemeTogglesPersistLinkAutoResolveAndPreventAl
     SessionController controller;
     controller.setSchemeSettingsFilePath(QString::fromStdString(tempIni.string()));
 
-    // 1) 默认状态：全拼开启、小鹤/国罗关闭、自动转写未触发联动前关闭
+    // 1) 默认状态：全拼开启、小鹤/国罗关闭
     EXPECT_TRUE(controller.pinyinSchemeEnabled());
     EXPECT_FALSE(controller.xiaoheSchemeEnabled());
     EXPECT_FALSE(controller.gwoyeuSchemeEnabled());
-    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
 
     // 2) 防止三方案全关闭兜底
     controller.setPinyinSchemeEnabled(false);
     EXPECT_TRUE(controller.pinyinSchemeEnabled());
 
-    // 3) 首次开启国罗+部首：自动联动打开 autoResolveUnambiguous
+    // 3) 开启国罗+部首后允许关闭全拼
     controller.setGwoyeuSchemeEnabled(true);
     EXPECT_TRUE(controller.gwoyeuSchemeEnabled());
-    EXPECT_TRUE(controller.autoResolveUnambiguousEnabled());
 
     // 4) 国罗开启时可关闭全拼，之后不允许把最后一个国罗也关闭
     controller.setPinyinSchemeEnabled(false);
@@ -900,12 +898,9 @@ TEST(SessionControllerTest, MultiSchemeTogglesPersistLinkAutoResolveAndPreventAl
     controller.setGwoyeuSchemeEnabled(false);
     EXPECT_TRUE(controller.gwoyeuSchemeEnabled());
 
-    // 5) 用户显式关闭 autoResolveUnambiguous 后再开关小鹤，不再覆盖用户决定
-    controller.setAutoResolveUnambiguousEnabled(false);
-    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
+    // 5) 开启小鹤音形
     controller.setXiaoheSchemeEnabled(true);
     EXPECT_TRUE(controller.xiaoheSchemeEnabled());
-    EXPECT_FALSE(controller.autoResolveUnambiguousEnabled());
   }
 
   // 6) 模拟应用重启：加载同一配置文件还原全部持久化开关
@@ -915,13 +910,12 @@ TEST(SessionControllerTest, MultiSchemeTogglesPersistLinkAutoResolveAndPreventAl
     EXPECT_FALSE(restarted.pinyinSchemeEnabled());
     EXPECT_TRUE(restarted.gwoyeuSchemeEnabled());
     EXPECT_TRUE(restarted.xiaoheSchemeEnabled());
-    EXPECT_FALSE(restarted.autoResolveUnambiguousEnabled());
   }
 
   std::filesystem::remove(tempIni);
 }
 
-TEST(SessionControllerTest, WorkbenchAutoResolveUpdatesDebugPreviewAndBackspacesCleanly) {
+TEST(SessionControllerTest, WorkbenchSpaceAndPunctuationNeverAutoResolveAuxOrAcronym) {
   ensureCoreApplication();
   SessionController controller;
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
@@ -933,29 +927,145 @@ TEST(SessionControllerTest, WorkbenchAutoResolveUpdatesDebugPreviewAndBackspaces
       babel::fastpath::XiaoheEncoder::ShapeMap{},
       std::vector<babel::fastpath::DictionaryEntry>{
           {1, "这", "jey", "j", 900.0, ""},
-      }));
+          {2, "依", "i", "i", 600.0, ""},
+      },
+      babel::fastpath::GwoyeuRadicalTable::parseContent("依\ti\tp\n")));
 
-  // 开启国罗+部首（首次联动打开无歧义编码自动转写）
   controller.setGwoyeuSchemeEnabled(true);
-  EXPECT_TRUE(controller.autoResolveUnambiguousEnabled());
 
-  // 输入未结束前保持原文
-  controller.submitKeystrokes(QStringLiteral("jey"), 3);
-  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey");
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "jey");
+  // 未选词时：输入未结束保持原文，敲空格或标点同样绝不自动直出（包括 ip 这类未收录缩写）
+  controller.submitKeystrokes(QStringLiteral("ip"), 2);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "ip");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "ip");
 
-  // 敲下空格结束 jey 后自动直出“这”
+  controller.submitKeystrokes(QStringLiteral("ip "), 3);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "ip ");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "ip");
+
   controller.submitKeystrokes(QStringLiteral("jey "), 4);
-  EXPECT_EQ(controller.debugPreviewText().toStdString(), "这 ");
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "这");
-
-  // 退格删掉空格退回 jey：无缝恢复原字母便于改错
-  controller.submitKeystrokes(QStringLiteral("jey"), 3);
-  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey");
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey ");
   EXPECT_EQ(controller.rawInputSlotText().toStdString(), "jey");
 
-  // 高频英文 code 敲空格后保持英文原词，而后续非英文国罗 jey 正常直出
+  controller.submitKeystrokes(QStringLiteral("jey,"), 4);
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "jey,");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "jey,");
+
   controller.submitKeystrokes(QStringLiteral("code jey "), 9);
-  EXPECT_EQ(controller.debugPreviewText().toStdString(), "code 这 ");
-  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "code这");
+  EXPECT_EQ(controller.debugPreviewText().toStdString(), "code jey ");
+  EXPECT_EQ(controller.rawInputSlotText().toStdString(), "code jey");
+}
+
+TEST(SessionControllerTest, ImeTabSelectsFirstCandidateAcrossSchemesAndRespectsBoundaryGuards) {
+  ensureCoreApplication();
+  SessionController controller;
+
+  std::vector<babel::fastpath::DictionaryEntry> pinyinEntries = {
+      {1, "今天", "jintian", "jt", 4000.0, "jin tian"},
+      {2, "啊", "a", "a", 5000.0, "a"},
+      {3, "阿", "a", "a", 4900.0, "a"},
+      {4, "呵", "a", "a", 4800.0, "a"},
+      {5, "腌", "a", "a", 4700.0, "a"},
+      {6, "嗄", "a", "a", 4600.0, "a"},
+      {7, "吖", "a", "a", 4500.0, "a"},
+      {8, "锕", "a", "a", 4400.0, "a"},
+      {9, "錒", "a", "a", 4300.0, "a"},
+      {10, "埃", "a", "a", 4250.0, "a"},
+      {11, "癌", "a", "a", 4200.0, "a"},
+      {12, "爱", "ai", "a", 4150.0, "ai"},
+      {13, "哎", "ai", "a", 4100.0, "ai"},
+      {14, "唉", "ai", "a", 4000.0, "ai"},
+  };
+  const auto enList = babel::fastpath::EnglishWordList::fromWords({"work", "world"});
+  const auto xiaoheShapes = babel::fastpath::XiaoheEncoder::parseShapesContent("中\tll\n");
+  pinyinEntries.push_back({15, "中", "zhong", "z", 5000.0, "zhong"});
+  const std::vector<babel::fastpath::DictionaryEntry> gwoyeuEntries = {
+      {1, "这", "jey", "j", 900.0, ""},
+  };
+
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      pinyinEntries, enList, babel::fastpath::FastCorrectorOptions{}, xiaoheShapes, gwoyeuEntries));
+  controller.setGwoyeuSchemeEnabled(true);
+  controller.setXiaoheSchemeEnabled(true);
+
+  constexpr int kTabKeyCode = 48;
+  constexpr int kEqualKeyCode = 24;
+  constexpr int kEscKeyCode = 53;
+  constexpr int kShiftMask = 1 << 17;
+
+  // 1) 空闲态（无预编辑）按 Tab：不拦截，consumed == false
+  const auto idleTab = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_FALSE(idleTab.consumed);
+  EXPECT_EQ(idleTab.action, "NONE");
+
+  // 2) 英文前缀输入按 Tab 选中第 1 候选且不自动追加空格
+  controller.handleImeKeyDown(0, "w");
+  controller.handleImeKeyDown(0, "o");
+  const auto beforeEnTab = controller.handleImeKeyDown(0, "r");
+  ASSERT_FALSE(beforeEnTab.candidates.empty());
+  EXPECT_EQ(beforeEnTab.candidates[0], "work");
+  const auto afterEnTab = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(afterEnTab.consumed);
+  EXPECT_EQ(afterEnTab.markedText, "wor");  // 未向草稿末尾追加空格
+  EXPECT_EQ(afterEnTab.previewText, "work");
+  EXPECT_TRUE(afterEnTab.candidates.empty());
+
+  // 3) 翻页后按 Tab：选中第 2 页第 1 个候选（等效于按 1）
+  controller.resetImeSession();
+  const auto page0 = controller.handleImeKeyDown(0, "a");
+  ASSERT_EQ(page0.totalPages, 2);
+  const auto paged = controller.handleImeKeyDown(kEqualKeyCode, "=", 0);
+  ASSERT_EQ(paged.pageIndex, 1);
+  ASSERT_FALSE(paged.candidates.empty());
+  const std::string page2FirstDisplay = paged.candidates[0];
+  const auto afterPagedTab = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(afterPagedTab.consumed);
+  EXPECT_EQ(page2FirstDisplay, "a " + afterPagedTab.previewText);
+
+  // 4) 国罗 + 小鹤输入按 Tab 选第 1 候选
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "j");
+  controller.handleImeKeyDown(0, "e");
+  controller.handleImeKeyDown(0, "y");
+  const auto afterGwoyeuTab = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(afterGwoyeuTab.consumed);
+  EXPECT_EQ(afterGwoyeuTab.previewText, "这");
+
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "v");
+  controller.handleImeKeyDown(0, "s");
+  controller.handleImeKeyDown(0, "l");
+  controller.handleImeKeyDown(0, "l");
+  const auto afterXiaoheTab = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(afterXiaoheTab.consumed);
+  EXPECT_EQ(afterXiaoheTab.previewText, "中");
+
+  // 5) Shift+Tab 在预编辑有候选时不触发选第 1 候选
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "w");
+  controller.handleImeKeyDown(0, "o");
+  controller.handleImeKeyDown(0, "r");
+  const auto shiftTabResp = controller.handleImeKeyDown(kTabKeyCode, "", kShiftMask);
+  EXPECT_TRUE(shiftTabResp.consumed);
+  EXPECT_EQ(shiftTabResp.previewText, "wor");
+  EXPECT_FALSE(shiftTabResp.candidates.empty());
+
+  // 6) Esc 收起候选栏后按 Tab：消费按键且无操作
+  const auto afterEsc = controller.handleImeKeyDown(kEscKeyCode, "", 0);
+  EXPECT_TRUE(afterEsc.candidates.empty());
+  const auto tabAfterEsc = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(tabAfterEsc.consumed);
+  EXPECT_EQ(tabAfterEsc.markedText, "wor");
+  EXPECT_EQ(tabAfterEsc.previewText, "wor");
+
+  // 7) 零命中无候选词元按 Tab：消费按键且不插制表符、不改写文本
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "x");
+  controller.handleImeKeyDown(0, "q");
+  controller.handleImeKeyDown(0, "z");
+  const auto zeroHit = controller.handleImeKeyDown(0, "w");
+  EXPECT_TRUE(zeroHit.candidates.empty());
+  const auto tabOnZeroHit = controller.handleImeKeyDown(kTabKeyCode, "", 0);
+  EXPECT_TRUE(tabOnZeroHit.consumed);
+  EXPECT_EQ(tabOnZeroHit.markedText, "xqzw");
+  EXPECT_EQ(tabOnZeroHit.previewText, "xqzw");
 }

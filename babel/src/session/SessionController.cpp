@@ -175,7 +175,6 @@ void SessionController::bootstrapPlatformDefaults() {
   fastOpts.enablePinyin = m_pinyinSchemeEnabled;
   fastOpts.enableXiaohe = m_xiaoheSchemeEnabled;
   fastOpts.enableGwoyeuRadicals = m_gwoyeuSchemeEnabled;
-  fastOpts.autoResolveUnambiguous = m_autoResolveUnambiguousEnabled;
 
   m_fastCorrector = std::make_unique<babel::fastpath::FastCorrector>(
       loadProductionDictionaryEntries(), loadProductionCommonEnglishWords(), fastOpts, m_xiaoheShapes,
@@ -306,9 +305,6 @@ void SessionController::loadInputSchemeSettings() {
     m_pinyinSchemeEnabled = settings.value(QStringLiteral("pinyinEnabled"), true).toBool();
     m_xiaoheSchemeEnabled = settings.value(QStringLiteral("xiaoheEnabled"), false).toBool();
     m_gwoyeuSchemeEnabled = settings.value(QStringLiteral("gwoyeuEnabled"), false).toBool();
-    m_autoResolveUnambiguousEnabled =
-        settings.value(QStringLiteral("autoResolveUnambiguous"), false).toBool();
-    m_autoResolveUserTouched = settings.value(QStringLiteral("autoResolveUserTouched"), false).toBool();
     settings.endGroup();
   };
 
@@ -335,8 +331,6 @@ void SessionController::saveInputSchemeSettings() const {
     settings.setValue(QStringLiteral("pinyinEnabled"), m_pinyinSchemeEnabled);
     settings.setValue(QStringLiteral("xiaoheEnabled"), m_xiaoheSchemeEnabled);
     settings.setValue(QStringLiteral("gwoyeuEnabled"), m_gwoyeuSchemeEnabled);
-    settings.setValue(QStringLiteral("autoResolveUnambiguous"), m_autoResolveUnambiguousEnabled);
-    settings.setValue(QStringLiteral("autoResolveUserTouched"), m_autoResolveUserTouched);
     settings.endGroup();
     settings.sync();
   };
@@ -391,7 +385,6 @@ void SessionController::applyInputSchemeOptionsToCorrector() {
     opts.enablePinyin = m_pinyinSchemeEnabled;
     opts.enableXiaohe = m_xiaoheSchemeEnabled;
     opts.enableGwoyeuRadicals = m_gwoyeuSchemeEnabled;
-    opts.autoResolveUnambiguous = m_autoResolveUnambiguousEnabled;
     m_fastCorrector->updateOptions(opts);
   }
   if (!m_rawDraft.content.isEmpty() && m_fastCorrector) {
@@ -425,9 +418,6 @@ void SessionController::setXiaoheSchemeEnabled(bool enabled) {
     return;
   }
   m_xiaoheSchemeEnabled = enabled;
-  if (enabled && !m_autoResolveUserTouched) {
-    m_autoResolveUnambiguousEnabled = true;
-  }
   saveInputSchemeSettings();
   ensureAuxiliarySchemeDataLoaded();
   emit inputSchemesChanged();
@@ -443,23 +433,8 @@ void SessionController::setGwoyeuSchemeEnabled(bool enabled) {
     return;
   }
   m_gwoyeuSchemeEnabled = enabled;
-  if (enabled && !m_autoResolveUserTouched) {
-    m_autoResolveUnambiguousEnabled = true;
-  }
   saveInputSchemeSettings();
   ensureAuxiliarySchemeDataLoaded();
-  emit inputSchemesChanged();
-  applyInputSchemeOptionsToCorrector();
-}
-
-void SessionController::setAutoResolveUnambiguousEnabled(bool enabled) {
-  m_autoResolveUserTouched = true;
-  if (m_autoResolveUnambiguousEnabled == enabled) {
-    saveInputSchemeSettings();
-    return;
-  }
-  m_autoResolveUnambiguousEnabled = enabled;
-  saveInputSchemeSettings();
   emit inputSchemesChanged();
   applyInputSchemeOptionsToCorrector();
 }
@@ -1309,7 +1284,8 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
     return resp;
   };
 
-  // macOS NSEventModifierFlag: Control(1<<18), Option(1<<19), Command(1<<20)
+  // macOS NSEventModifierFlag: Shift(1<<17), Control(1<<18), Option(1<<19), Command(1<<20)
+  constexpr int kShiftMask = 1 << 17;
   constexpr int kControlMask = 1 << 18;
   constexpr int kOptionMask = 1 << 19;
   constexpr int kCommandMask = 1 << 20;
@@ -1331,7 +1307,7 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
     return finishWithLog(babel::ipc::KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""});
   }
 
-  // macOS 键码对应（US ANSI）：53=Escape, 36/76=Return/Enter, 51=Backspace, 49=Space, 27=Minus, 24=Equal
+  // macOS 键码对应（US ANSI）：53=Escape, 36/76=Return/Enter, 51=Backspace, 49=Space, 48=Tab, 27=Minus, 24=Equal
   if (keyCode == 53) {
     // 两段式 Esc：候选栏非空时先收起候选（保留预编辑以便继续键入数字或 -/=）；为空时再取消会话
     if (dismissCandidates()) {
@@ -1362,10 +1338,18 @@ babel::ipc::KeyDownResponsePayload SessionController::handleImeKeyDown(int keyCo
     return finishWithLog(buildImePreeditResponse());
   }
 
-  // 方案 A：Space 追加空格进整句缓冲草稿，触发词切分与整句更新
+  // 方案 A：Space 追加空格进整句缓冲草稿，触发词切分与整句更新（不触发隐式直出）
   if (keyCode == 49 || characters == " ") {
     m_imeComposingText.push_back(' ');
     syncImeComposingPipeline();
+    return finishWithLog(buildImePreeditResponse());
+  }
+
+  // Tab（非 Shift+Tab）：候选栏可见时等效于按数字 1 确认当前页第 1 候选；已收起或无候选时仅消费按键不插字符
+  if (keyCode == 48) {
+    if ((modifiers & kShiftMask) == 0 && activeCandidateCell() != nullptr) {
+      selectCandidate(1);
+    }
     return finishWithLog(buildImePreeditResponse());
   }
 

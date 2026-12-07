@@ -227,11 +227,10 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, UnspacedDpSegmentationCoversUni
   opts.enableEnglishCandidates = true;
   opts.enablePinyin = true;
   opts.enableGwoyeuRadicals = true;
-  opts.autoResolveUnambiguous = true;
   FastCorrector corrector(pinyinEntries, enWords, opts, {}, gwoyeuEntries, gwoyeuRadicals);
   (void)corrector.buildLattice(QStringLiteral("ni"), 2);
 
-  // 0) 020 SC-002/SC-003/SC-004：真实 Top 10万词库下按需词尾形码过滤 < 2ms 且精准直出，Q2=A 双开阻断
+  // 0) 020 & 021：真实 Top 10万词库下按需词尾形码过滤 < 2ms、第 1 候选精准命中且空格后保持原输入文本
   const std::vector<std::pair<std::string, std::string>> realAuxSamples = {
       {"aik ", "哎"},
       {"aikf ", "唉"},
@@ -248,19 +247,25 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, UnspacedDpSegmentationCoversUni
     const auto lat = corrector.buildLattice(QString::fromStdString(input), static_cast<int>(input.size()));
     const auto elapsedMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    EXPECT_EQ(lat.toDisplayText().toStdString(), expected) << "input=" << input;
+    ASSERT_FALSE(lat.cells.empty());
+    ASSERT_FALSE(lat.cells[0].candidates.empty()) << "input=" << input;
+    EXPECT_EQ(lat.cells[0].candidates[0].surfaceForm.toStdString(), expected) << "input=" << input;
+    EXPECT_EQ(lat.toDisplayText().toStdString(), input.substr(0, input.size() - 1)) << "input=" << input;
     EXPECT_LT(elapsedMs, 2) << "词尾形码过滤超时: " << input;
   }
-  // 高频纯国罗单字重合英文保留原文；Q2=A 双开时 "kongjian "（全拼含空间/控件）保守不直出，仅开国罗时直出 "空间"
+  // 高频纯国罗单字重合英文保留原文；任意方案组合下均不自动直出
   for (const char *en : {"for ", "man ", "she "}) {
     const auto lat = corrector.buildLattice(QString::fromUtf8(en), static_cast<int>(std::strlen(en)));
     EXPECT_EQ(lat.cells[0].candidates.front().source, CandidateEntry::Source::ExactEnglish);
-    EXPECT_TRUE(lat.cells[0].autoResolvedSurface.isEmpty());
+    EXPECT_EQ(lat.toDisplayText().toStdString(), std::string(en, std::strlen(en) - 1));
   }
   EXPECT_EQ(corrector.correct(QStringLiteral("kongjian ")).toStdString(), "kongjian");
   opts.enablePinyin = false;
   corrector.updateOptions(opts);
-  EXPECT_EQ(corrector.correct(QStringLiteral("kongjian ")).toStdString(), "空间");
+  const auto kongjianLat = corrector.buildLattice(QStringLiteral("kongjian "), 9);
+  ASSERT_FALSE(kongjianLat.cells[0].candidates.empty());
+  EXPECT_EQ(kongjianLat.cells[0].candidates[0].surfaceForm.toStdString(), "空间");
+  EXPECT_EQ(kongjianLat.toDisplayText().toStdString(), "kongjian");
   opts.enablePinyin = true;
   corrector.updateOptions(opts);
 
@@ -324,7 +329,7 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, UnspacedDpSegmentationCoversUni
     }
     EXPECT_TRUE(hasDpGwoyeu) << "未生成 DpGwoyeuSegment: " << code << " (" << expectedSurface << ")";
     EXPECT_TRUE(matchedExpected) << "未命中预期表面: " << expectedSurface << " <- " << code;
-    EXPECT_TRUE(lattice.cells[0].autoResolvedSurface.isEmpty()) << "纯国罗 DP 绝不自动直出: " << code;
+    EXPECT_EQ(lattice.toDisplayText().toStdString(), code) << "纯国罗 DP 不得自动直出: " << code;
     EXPECT_LT(elapsedMs, 8) << "国罗 DP 超时: " << code;
   }
 
@@ -357,7 +362,7 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, UnspacedDpSegmentationCoversUni
     }
     EXPECT_GE(dpPinyinCount, 1) << "未触发全拼 DP: " << py;
     EXPECT_LE(dpPinyinCount, 3) << "全拼 DP 超出 Top-3 限制: " << py;
-    EXPECT_TRUE(lattice.cells[0].autoResolvedSurface.isEmpty()) << "全拼 DP 不得自动直出: " << py;
+    EXPECT_EQ(lattice.toDisplayText().toStdString(), py) << "全拼 DP 不得自动直出: " << py;
     EXPECT_LT(elapsedMs, 8) << "全拼 DP 超时: " << py;
   }
 
@@ -366,7 +371,7 @@ TEST(FastCorrectorRealDictionaryPerformanceTest, UnspacedDpSegmentationCoversUni
     const auto lat = corrector.buildLattice(QString::fromUtf8(en), static_cast<int>(std::strlen(en)));
     ASSERT_EQ(lat.cells.size(), 1u);
     EXPECT_EQ(lat.cells[0].candidates.front().source, CandidateEntry::Source::ExactEnglish);
-    EXPECT_TRUE(lat.cells[0].autoResolvedSurface.isEmpty());
+    EXPECT_EQ(lat.toDisplayText().toStdString(), std::string(en, std::strlen(en) - 1));
   }
 
   // 4) SC-002：超限异常串与含乱码超长串必须在 < 2ms 内安全退回

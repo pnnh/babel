@@ -21,13 +21,12 @@ struct FastCorrectorOptions {
   bool enablePinyin = true;             ///< 018：是否启用全拼（默认开启）
   bool enableXiaohe = false;            ///< 018：是否启用小鹤音形（8105 + Top 3万动态派生，默认关闭）
   bool enableGwoyeuRadicals = false;    ///< 018：是否启用国罗+康熙部首（默认关闭）
-  bool autoResolveUnambiguous = false;  ///< 018：分隔符结束后的非英文零歧义自动直出开关
 };
 
-/// 快流统一入口（013 / 018）：
+/// 快流统一入口（013 / 018 / 021）：
 /// - 统一空格与分隔标点分词；
-/// - 默认策略 A（全拼与歧义词未手动选词前保留原文）；
-/// - 按需多方案检索、固定优先级（精确英文 > 精确国罗+部首 > 精确全拼 > 精确小鹤）与分隔符零歧义直出。
+/// - 统一策略 A（未通过 Tab 或数字键手动选词前保留原文，空格与标点绝不隐式直出）；
+/// - 按需多方案检索、固定优先级（精确英文 > 精确国罗+部首 > 精确全拼 > 精确小鹤）。
 class FastCorrector {
  public:
   explicit FastCorrector(std::vector<DictionaryEntry> entries = builtinSeedDictionary(),
@@ -39,7 +38,7 @@ class FastCorrector {
 
   const FastCorrectorOptions &options() const { return m_options; }
 
-  /// 运行时更新方案与自动直出开关（按需重建或释放辅助方案 Trie，不重新扫描磁盘）。
+  /// 运行时更新输入方案开关（按需重建或释放辅助方案 Trie，不重新扫描磁盘）。
   void updateOptions(FastCorrectorOptions options);
 
   /// 设置或替换小鹤鹤形码表、纯国罗词条与音形辅助后缀表，并按当前 `options` 重建对应辅助检索树。
@@ -47,7 +46,7 @@ class FastCorrector {
                               std::vector<DictionaryEntry> gwoyeuEntries,
                               GwoyeuRadicalTable gwoyeuRadicals = {});
 
-  /// 将原始击键文本按策略 A（叠加分隔符零歧义自动直出）规整化为展示文本。
+  /// 将原始击键文本按策略 A 规整化为展示文本。
   QString correct(const QString &rawInput) const;
 
   /// 按统一分词规则（空白、半/全角分隔标点含反引号 `` ` ``，排除 `-`/`_`/`＿`）逐 token
@@ -61,8 +60,7 @@ class FastCorrector {
  private:
   void rebuildActiveTries();
   PinyinLatticeCell buildLatticeCell(int tokenIndex, const std::string &token,
-                                     bool enablePrefixPrediction = false,
-                                     bool allowAutoResolve = false) const;
+                                     bool enablePrefixPrediction = false) const;
 
   PinyinTrie m_trie;
   PinyinTrie m_xiaoheTrie;

@@ -79,15 +79,13 @@ class SessionController : public QObject {
                  NOTIFY neuralRerankerStateChanged)
   Q_PROPERTY(bool neuralRerankerAvailable READ neuralRerankerAvailable NOTIFY neuralRerankerStateChanged)
   Q_PROPERTY(QString neuralRerankerModelName READ neuralRerankerModelName NOTIFY neuralRerankerStateChanged)
-  // 018-multi-scheme-compact-dict：三种中文输入方案开关 + 分隔符零歧义自动转写开关（持久化）
+  // 018-multi-scheme-compact-dict：三种中文输入方案开关（持久化）
   Q_PROPERTY(bool pinyinSchemeEnabled READ pinyinSchemeEnabled WRITE setPinyinSchemeEnabled
                  NOTIFY inputSchemesChanged)
   Q_PROPERTY(bool xiaoheSchemeEnabled READ xiaoheSchemeEnabled WRITE setXiaoheSchemeEnabled
                  NOTIFY inputSchemesChanged)
   Q_PROPERTY(bool gwoyeuSchemeEnabled READ gwoyeuSchemeEnabled WRITE setGwoyeuSchemeEnabled
                  NOTIFY inputSchemesChanged)
-  Q_PROPERTY(bool autoResolveUnambiguousEnabled READ autoResolveUnambiguousEnabled
-                 WRITE setAutoResolveUnambiguousEnabled NOTIFY inputSchemesChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 9;
@@ -133,15 +131,13 @@ class SessionController : public QObject {
   bool neuralRerankerAvailable() const;
   QString neuralRerankerModelName() const;
 
-  /// 018-multi-scheme-compact-dict：多中文输入方案与零歧义自动转写开关（支持 QSettings 持久化）。
+  /// 018-multi-scheme-compact-dict：多中文输入方案开关（支持 QSettings 持久化）。
   bool pinyinSchemeEnabled() const { return m_pinyinSchemeEnabled; }
   void setPinyinSchemeEnabled(bool enabled);
   bool xiaoheSchemeEnabled() const { return m_xiaoheSchemeEnabled; }
   void setXiaoheSchemeEnabled(bool enabled);
   bool gwoyeuSchemeEnabled() const { return m_gwoyeuSchemeEnabled; }
   void setGwoyeuSchemeEnabled(bool enabled);
-  bool autoResolveUnambiguousEnabled() const { return m_autoResolveUnambiguousEnabled; }
-  void setAutoResolveUnambiguousEnabled(bool enabled);
   /// 供测试注入隔离的 QSettings INI 存储路径（避免读写开发者真实用户偏好文件）。
   void setSchemeSettingsFilePath(const QString &iniFilePath);
 
@@ -308,8 +304,6 @@ class SessionController : public QObject {
   bool m_pinyinSchemeEnabled = true;
   bool m_xiaoheSchemeEnabled = false;
   bool m_gwoyeuSchemeEnabled = false;
-  bool m_autoResolveUnambiguousEnabled = false;
-  bool m_autoResolveUserTouched = false;
   bool m_schemeSettingsPersistenceEnabled = false;
   QString m_schemeSettingsFilePath;
   bool m_useProductionSchemePaths = false;

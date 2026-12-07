@@ -264,7 +264,7 @@ TEST(FastCorrectorTest, MultiSchemePriorityAndSameSurfaceDeduplication) {
   EXPECT_EQ(latDedup.cells[0].candidates[0].source, CandidateEntry::Source::ExactGwoyeuWord);
 }
 
-TEST(FastCorrectorTest, DelimiterTriggeredAutoResolveRespectsEnglishAndAmbiguityGuards) {
+TEST(FastCorrectorTest, DelimiterNeverAutoResolvesAcrossAllSchemes) {
   using babel::fastpath::DictionaryEntry;
   using babel::fastpath::EnglishWordList;
   using babel::fastpath::FastCorrector;
@@ -289,36 +289,30 @@ TEST(FastCorrectorTest, DelimiterTriggeredAutoResolveRespectsEnglishAndAmbiguity
   opts.enablePinyin = true;
   opts.enableXiaohe = true;
   opts.enableGwoyeuRadicals = true;
-  opts.autoResolveUnambiguous = true;
   FastCorrector corrector(pinyinEntries, enList, opts, xiaoheShapes, gwoyeuEntries);
 
-  // 1) 未输入结束分隔符：编辑中保持原字母
+  // 1) 编辑中保持原字母
   const auto editing = corrector.buildLattice(QStringLiteral("jey"), 3);
   ASSERT_EQ(editing.cells.size(), 1u);
-  EXPECT_TRUE(editing.cells[0].autoResolvedSurface.isEmpty());
   EXPECT_EQ(editing.toDisplayText().toStdString(), "jey");
 
-  // 2) 敲下空格结束词元后：自动直出唯一汉字 "这"
+  // 2) 敲下空格结束词元后：仅分词，绝不自动直出，第 1 候选仍为 "这" 供 Tab/1 选词
   const auto closed = corrector.buildLattice(QStringLiteral("jey "), 4);
   ASSERT_EQ(closed.cells.size(), 1u);
-  EXPECT_EQ(closed.cells[0].autoResolvedSurface.toStdString(), "这");
-  EXPECT_EQ(closed.toDisplayText().toStdString(), "这");
+  ASSERT_FALSE(closed.cells[0].candidates.empty());
+  EXPECT_EQ(closed.cells[0].candidates[0].surfaceForm.toStdString(), "这");
+  EXPECT_EQ(closed.toDisplayText().toStdString(), "jey");
 
-  // 3) 多辅助词串联 + 标点结束分隔符："jey, vsll " -> "这,中"
-  EXPECT_EQ(corrector.correct(QStringLiteral("jey,vsll ")).toStdString(), "这,中");
+  // 3) 多辅助词串联 + 标点结束分隔符：全部保留原始字母与标点
+  EXPECT_EQ(corrector.correct(QStringLiteral("jey,vsll ")).toStdString(), "jey,vsll");
 
-  // 4) 命中高频英文词表的 code / for：即使唯一命中辅助方案也不得自动直出
+  // 4) 命中高频英文词表的 code / for：同样保留原文
   EXPECT_EQ(corrector.correct(QStringLiteral("code ")).toStdString(), "code");
   EXPECT_EQ(corrector.correct(QStringLiteral("for ")).toStdString(), "for");
 
-  // 5) 跨方案异字冲突 (zhao) 与纯全拼单选 (wo)：均不得直出
+  // 5) 跨方案异字冲突 (zhao) 与纯全拼单选 (wo)：保留原文
   EXPECT_EQ(corrector.correct(QStringLiteral("zhao ")).toStdString(), "zhao");
   EXPECT_EQ(corrector.correct(QStringLiteral("wo ")).toStdString(), "wo");
-
-  // 6) 关闭无歧义自动转写开关后，jey 空格后亦保持原样
-  opts.autoResolveUnambiguous = false;
-  corrector.updateOptions(opts);
-  EXPECT_EQ(corrector.correct(QStringLiteral("jey ")).toStdString(), "jey");
 }
 
 TEST(FastCorrectorTest, DpSegmentationOrderingDeduplicationAndXiaoheExclusion) {
@@ -415,7 +409,6 @@ TEST(FastCorrectorTest, DpSegmentationProtectsEnglishAndAutoResolvesOnlyUniqueGw
   opts.enableEnglishCandidates = true;
   opts.enablePinyin = false;
   opts.enableGwoyeuRadicals = true;
-  opts.autoResolveUnambiguous = true;
   FastCorrector corrector(pinyinEntries, enList, opts, {}, gwoyeuEntries);
 
   // 1) 020 FR-005：纯国罗未登录多字 DP 切分仅输出 DpGwoyeuSegment 手动候选，绝不自动直出
@@ -424,10 +417,9 @@ TEST(FastCorrectorTest, DpSegmentationProtectsEnglishAndAutoResolvesOnlyUniqueGw
   ASSERT_FALSE(dpLat.cells[0].candidates.empty());
   EXPECT_EQ(dpLat.cells[0].candidates[0].source, CandidateEntry::Source::DpGwoyeuSegment);
   EXPECT_EQ(dpLat.cells[0].candidates[0].surfaceForm.toStdString(), "这权");
-  EXPECT_TRUE(dpLat.cells[0].autoResolvedSurface.isEmpty());
   EXPECT_EQ(dpLat.toDisplayText().toStdString(), "jeychyan");
 
-  // 2) 国罗 DP 多路径歧义 ("xiantong ") 同样不得直出
+  // 2) 国罗 DP 多路径歧义 ("xiantong ") 同样保留原文
   EXPECT_EQ(corrector.correct(QStringLiteral("xiantong ")).toStdString(), "xiantong");
 
   // 3) 残缺尾片 ("jeychy") 0 概率输出 DP 截断错字
@@ -436,13 +428,12 @@ TEST(FastCorrectorTest, DpSegmentationProtectsEnglishAndAutoResolvesOnlyUniqueGw
     EXPECT_NE(c.source, CandidateEntry::Source::DpGwoyeuSegment);
   }
 
-  // 4) 开启全拼下高频英文 ("banana") 保护与全拼 DP ("wojintian ") 不直出
+  // 4) 开启全拼下高频英文 ("banana") 保护与全拼 DP ("wojintian ") 保留原文
   opts.enablePinyin = true;
   corrector.updateOptions(opts);
   const auto bananaLat = corrector.buildLattice(QStringLiteral("banana "), 7);
   ASSERT_EQ(bananaLat.cells.size(), 1u);
   EXPECT_EQ(bananaLat.cells[0].candidates[0].source, CandidateEntry::Source::ExactEnglish);
-  EXPECT_TRUE(bananaLat.cells[0].autoResolvedSurface.isEmpty());
   EXPECT_EQ(bananaLat.toDisplayText().toStdString(), "banana");
 
   EXPECT_EQ(corrector.correct(QStringLiteral("wojintian ")).toStdString(), "wojintian");
@@ -494,48 +485,64 @@ TEST(FastCorrectorTest, GwoyeuAuxiliaryRadicalFilteringAndCrossSchemeConservativ
   opts.enableEnglishCandidates = true;
   opts.enablePinyin = false;
   opts.enableGwoyeuRadicals = true;
-  opts.autoResolveUnambiguous = true;
   FastCorrector corrector(pinyinEntries, enList, opts, {}, gwoyeuEntries, radicals);
 
-  // 1) 原生唯一单字 ("fiaw ") 与纯国罗无重码词组 ("inwey " / "jintian ") 直接自动直出
-  EXPECT_EQ(corrector.correct(QStringLiteral("fiaw ")).toStdString(), "覅");
-  EXPECT_EQ(corrector.correct(QStringLiteral("inwey ")).toStdString(), "因为");
-  EXPECT_EQ(corrector.correct(QStringLiteral("jintian ")).toStdString(), "今天");
-  // 编辑态保留原字母，模拟退格后无缝还原
-  EXPECT_EQ(corrector.buildLattice(QStringLiteral("inwey"), 5).toDisplayText().toStdString(), "inwey");
+  // 1) 原生唯一单字 ("fiaw ") 与纯国罗词组 ("inwey " / "jintian ")：空格后保留原字母，首候选准确就位供 Tab/1 选择
+  const auto fiawLat = corrector.buildLattice(QStringLiteral("fiaw "), 5);
+  ASSERT_EQ(fiawLat.cells[0].candidates.size(), 1u);
+  EXPECT_EQ(fiawLat.cells[0].candidates[0].surfaceForm.toStdString(), "覅");
+  EXPECT_EQ(fiawLat.toDisplayText().toStdString(), "fiaw");
 
-  // 2) 重码单字纯音码展示带全后缀提示（按权重排序：哎 9070 -> 唉 7469 -> 哀 943），敲空格不直出
+  const auto inweyLat = corrector.buildLattice(QStringLiteral("inwey "), 6);
+  ASSERT_EQ(inweyLat.cells[0].candidates.size(), 1u);
+  EXPECT_EQ(inweyLat.cells[0].candidates[0].surfaceForm.toStdString(), "因为");
+  EXPECT_EQ(inweyLat.toDisplayText().toStdString(), "inwey");
+
+  const auto jintianLat = corrector.buildLattice(QStringLiteral("jintian "), 8);
+  ASSERT_EQ(jintianLat.cells[0].candidates.size(), 1u);
+  EXPECT_EQ(jintianLat.cells[0].candidates[0].surfaceForm.toStdString(), "今天");
+  EXPECT_EQ(jintianLat.toDisplayText().toStdString(), "jintian");
+
+  // 2) 重码单字纯音码展示带全后缀提示（按权重排序：哎 9070 -> 唉 7469 -> 哀 943），敲空格保留原文
   const auto aiLat = corrector.buildLattice(QStringLiteral("ai "), 3);
   ASSERT_EQ(aiLat.cells[0].candidates.size(), 3u);
   EXPECT_EQ(aiLat.cells[0].candidates[0].displayText.toStdString(), "aik 哎");
   EXPECT_EQ(aiLat.cells[0].candidates[1].displayText.toStdString(), "aikf 唉");
   EXPECT_EQ(aiLat.cells[0].candidates[2].displayText.toStdString(), "aikz 哀");
-  EXPECT_TRUE(aiLat.cells[0].autoResolvedSurface.isEmpty());
+  EXPECT_EQ(aiLat.toDisplayText().toStdString(), "ai");
 
-  // 3) 短全后缀精确唯一直出 (aik -> 哎, ayc -> 艾) 与前缀早停直出 (aycl -> 爱) 及长精确直出 (aikf -> 唉)
-  EXPECT_EQ(corrector.correct(QStringLiteral("aik ")).toStdString(), "哎");
-  EXPECT_EQ(corrector.correct(QStringLiteral("aikf ")).toStdString(), "唉");
-  EXPECT_EQ(corrector.correct(QStringLiteral("ayc ")).toStdString(), "艾");
-  EXPECT_EQ(corrector.correct(QStringLiteral("aycl ")).toStdString(), "爱");
-  // 未封闭与退格恢复原字母
+  // 3) 短全后缀精确过滤 (aik -> 哎, ayc -> 艾) 与前缀早停过滤 (aycl -> 爱) 及长精确过滤 (aikf -> 唉)
+  const auto expectFirstCandidate = [&](const QString &input, const std::string &expectedSurface,
+                                        const std::string &expectedRaw) {
+    const auto lat = corrector.buildLattice(input, input.size());
+    ASSERT_FALSE(lat.cells.empty());
+    ASSERT_FALSE(lat.cells[0].candidates.empty()) << input.toStdString();
+    EXPECT_EQ(lat.cells[0].candidates[0].surfaceForm.toStdString(), expectedSurface) << input.toStdString();
+    EXPECT_EQ(lat.toDisplayText().toStdString(), expectedRaw) << input.toStdString();
+  };
+  expectFirstCandidate(QStringLiteral("aik "), "哎", "aik");
+  expectFirstCandidate(QStringLiteral("aikf "), "唉", "aikf");
+  expectFirstCandidate(QStringLiteral("ayc "), "艾", "ayc");
+  expectFirstCandidate(QStringLiteral("aycl "), "爱", "aycl");
   EXPECT_EQ(corrector.buildLattice(QStringLiteral("aycl"), 4).toDisplayText().toStdString(), "aycl");
 
-  // 4) 重码词组末尾按需补末字形码消歧唯一自动直出；词中插码拒绝（"chongsnin" 不命中静态词）
-  EXPECT_EQ(corrector.correct(QStringLiteral("chongin ")).toStdString(), "chongin");
-  EXPECT_EQ(corrector.correct(QStringLiteral("chonginf ")).toStdString(), "重音甲");
-  EXPECT_EQ(corrector.correct(QStringLiteral("chonginb ")).toStdString(), "重音乙");
+  // 4) 重码词组末尾按需补末字形码消歧唯一收窄至第 1 候选；词中插码拒绝（"chongsnin" 不命中静态词）
+  const auto chongAmbigLat = corrector.buildLattice(QStringLiteral("chongin "), 8);
+  ASSERT_EQ(chongAmbigLat.cells[0].candidates.size(), 2u);
+  EXPECT_EQ(chongAmbigLat.toDisplayText().toStdString(), "chongin");
+  expectFirstCandidate(QStringLiteral("chonginf "), "重音甲", "chonginf");
+  expectFirstCandidate(QStringLiteral("chonginb "), "重音乙", "chonginb");
   const auto midInsert = corrector.buildLattice(QStringLiteral("chongsnin"), 9);
   for (const auto &c : midInsert.cells[0].candidates) {
     EXPECT_NE(c.surfaceForm.toStdString(), "重音甲");
     EXPECT_NE(c.surfaceForm.toStdString(), "重音乙");
   }
 
-  // 5) 英文优先保护 ("for ") 与 Q2=A 全拼双开保守阻断 ("jintian ")
-  EXPECT_EQ(corrector.correct(QStringLiteral("for ")).toStdString(), "for");
+  // 5) 英文优先保护 ("for ") 与双开全拼下优先级（英文 > 国罗 > 全拼）且一律不自动直出
+  expectFirstCandidate(QStringLiteral("for "), "for", "for");
   opts.enablePinyin = true;
   corrector.updateOptions(opts);
   EXPECT_EQ(corrector.correct(QStringLiteral("jintian ")).toStdString(), "jintian");
-  // 双开时关闭全拼即可立即直出；且不撞全拼的四声词 "inwey " 在双开时亦正常直出
-  EXPECT_EQ(corrector.correct(QStringLiteral("inwey ")).toStdString(), "因为");
-  EXPECT_EQ(corrector.correct(QStringLiteral("aik ")).toStdString(), "哎");
+  expectFirstCandidate(QStringLiteral("inwey "), "因为", "inwey");
+  expectFirstCandidate(QStringLiteral("aik "), "哎", "aik");
 }

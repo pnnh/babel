@@ -94,8 +94,7 @@ bool FastCorrector::isWordBoundaryDelimiter(QChar ch) {
 }
 
 PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::string &token,
-                                                   bool enablePrefixPrediction,
-                                                   bool allowAutoResolve) const {
+                                                   bool enablePrefixPrediction) const {
   PinyinLatticeCell cell;
   cell.tokenIndex = tokenIndex;
   cell.originalToken = QString::fromStdString(token);
@@ -114,14 +113,11 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
   }
 
   // 2) 纯 ASCII 字母词元：按开启方案收集精确候选，
-  //    固定精确优先级：精确英文 > 精确国罗+部首 > 精确全拼 > 精确小鹤，同 surfaceForm 去重；
-  //    并同步采集已启用中文方案的全部精确 surface 供零歧义直出判定。
+  //    固定精确优先级：精确英文 > 精确国罗+部首 > 精确全拼 > 精确小鹤，同 surfaceForm 去重。
   const std::string lowerToken = toLowerAscii(token);
 
   std::vector<CandidateEntry> exactEntries;
   std::unordered_set<std::string> seenSurfaces;
-  std::unordered_set<std::string> allChineseExactSurfaces;
-  bool hasAuxExactHit = false;
 
   const auto tryBuildAndTrack = [&](const std::string &surface, const std::string &display, double rawWeight,
                                     CandidateEntry::Source source, std::vector<CandidateEntry> *targetVec) {
@@ -137,17 +133,11 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
   };
 
   const auto appendChineseExactScheme = [&](const PinyinTrie &trie, CandidateEntry::Source charSrc,
-                                            CandidateEntry::Source wordSrc, bool isAuxScheme) -> bool {
+                                            CandidateEntry::Source wordSrc) -> bool {
     const auto hits = trie.queryExactFullPinyin(lowerToken, kTopKCandidates);
     std::vector<CandidateEntry> chars;
     std::vector<CandidateEntry> words;
     for (const auto &match : hits) {
-      if (!match.surfaceForm.empty()) {
-        allChineseExactSurfaces.insert(match.surfaceForm);
-        if (isAuxScheme) {
-          hasAuxExactHit = true;
-        }
-      }
       const std::string display = match.matchedPinyin + " " + match.surfaceForm;
       if (match.isSingleChar) {
         tryBuildAndTrack(match.surfaceForm, display, match.weight, charSrc, &chars);
@@ -172,7 +162,6 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
 
   // 第 2 层：纯国罗精确命中 -> 按需词尾 1–4 位正交形码过滤（020-gwoyeu-auxiliary-radical）
   bool hasGwoyeuExactOrTailHit = false;
-  bool gwoyeuTailAmbiguous = false;
   if (m_options.enableGwoyeuRadicals) {
     const auto pureHits = m_gwoyeuTrie.queryExactFullPinyin(lowerToken, kTopKCandidates);
     if (!pureHits.empty()) {
@@ -181,10 +170,6 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
       std::vector<CandidateEntry> chars;
       std::vector<CandidateEntry> words;
       for (const auto &match : pureHits) {
-        if (!match.surfaceForm.empty()) {
-          allChineseExactSurfaces.insert(match.surfaceForm);
-          hasAuxExactHit = true;
-        }
         std::string displayCode = match.matchedPinyin;
         if (showSuffixHint) {
           const std::string suf = m_gwoyeuRadicals.lookupSuffix(match.surfaceForm, lowerToken);
@@ -225,8 +210,7 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
         std::vector<CandidateEntry> exactWords;
         std::vector<CandidateEntry> prefixChars;
         std::vector<CandidateEntry> prefixWords;
-        std::unordered_set<std::string> exactSurfaces;
-        std::unordered_set<std::string> prefixSurfaces;
+        bool matchedAny = false;
 
         for (const auto &match : baseHits) {
           if (match.surfaceForm.empty()) {
@@ -237,15 +221,14 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
               fullSuffix.compare(0, typedSuffix.size(), typedSuffix) != 0) {
             continue;
           }
+          matchedAny = true;
           const std::string display = purePrefix + fullSuffix + " " + match.surfaceForm;
           if (fullSuffix.size() == typedSuffix.size()) {
-            exactSurfaces.insert(match.surfaceForm);
             tryBuildAndTrack(match.surfaceForm, display, match.weight,
                              match.isSingleChar ? CandidateEntry::Source::ExactGwoyeuChar
                                                 : CandidateEntry::Source::ExactGwoyeuWord,
                              match.isSingleChar ? &exactChars : &exactWords);
           } else {
-            prefixSurfaces.insert(match.surfaceForm);
             tryBuildAndTrack(match.surfaceForm, display, match.weight,
                              match.isSingleChar ? CandidateEntry::Source::ExactGwoyeuChar
                                                 : CandidateEntry::Source::ExactGwoyeuWord,
@@ -253,23 +236,12 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
           }
         }
 
-        if (!exactSurfaces.empty() || !prefixSurfaces.empty()) {
+        if (matchedAny) {
           hasGwoyeuExactOrTailHit = true;
           for (auto *vec : {&exactChars, &exactWords, &prefixChars, &prefixWords}) {
             for (auto &c : *vec) {
               exactEntries.push_back(std::move(c));
             }
-          }
-          if (exactSurfaces.size() == 1u) {
-            allChineseExactSurfaces.insert(*exactSurfaces.begin());
-            hasAuxExactHit = true;
-          } else if (exactSurfaces.empty() && prefixSurfaces.size() == 1u) {
-            allChineseExactSurfaces.insert(*prefixSurfaces.begin());
-            hasAuxExactHit = true;
-          } else {
-            allChineseExactSurfaces.insert(exactSurfaces.begin(), exactSurfaces.end());
-            allChineseExactSurfaces.insert(prefixSurfaces.begin(), prefixSurfaces.end());
-            gwoyeuTailAmbiguous = true;
           }
           break;
         }
@@ -282,18 +254,17 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
   if (m_options.enablePinyin) {
     hasPinyinExactHit =
         appendChineseExactScheme(m_trie, CandidateEntry::Source::ExactPinyinChar,
-                                 CandidateEntry::Source::ExactPinyinWord, false);
+                                 CandidateEntry::Source::ExactPinyinWord);
   }
 
   // 第 4 层：精确小鹤音形
   if (m_options.enableXiaohe) {
     appendChineseExactScheme(m_xiaoheTrie, CandidateEntry::Source::ExactXiaoheChar,
-                             CandidateEntry::Source::ExactXiaoheWord, true);
+                             CandidateEntry::Source::ExactXiaoheWord);
   }
 
   // 4c/4d 动态切分层（019 + 020）：
-  // 静态表未精确命中（且未命中词尾形码过滤）时，对纯国罗与全拼执行免空格 DP 切分；
-  // 020 FR-005：纯国罗音节存在同音多解，未登录纯国罗 DP 仅输出 Top 1-3 供手动选词，绝不置 hasAuxExactHit；
+  // 静态表未精确命中（且未命中词尾形码过滤）时，对纯国罗与全拼执行免空格 DP 切分，仅输出候选供 Tab 或数字选词；
   // 小鹤音形严禁免空格多字 DP 切分。
   std::vector<CandidateEntry> dpEntries;
   if (m_options.enableGwoyeuRadicals && !hasGwoyeuExactOrTailHit) {
@@ -301,7 +272,6 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
         m_gwoyeuTrie, lowerToken, UnspacedDpSegmenter::kMaxGwoyeuInputLength,
         UnspacedDpSegmenter::kDefaultMaxResults);
     for (const auto &cand : dpGwoyeu.candidates) {
-      allChineseExactSurfaces.insert(cand.surfaceForm);
       const std::string display = cand.spacedMatchedCode + " " + cand.surfaceForm;
       tryBuildAndTrack(cand.surfaceForm, display, cand.effectiveWeight,
                        CandidateEntry::Source::DpGwoyeuSegment, &dpEntries);
@@ -312,19 +282,10 @@ PinyinLatticeCell FastCorrector::buildLatticeCell(int tokenIndex, const std::str
         m_trie, lowerToken, UnspacedDpSegmenter::kMaxPinyinInputLength,
         UnspacedDpSegmenter::kDefaultMaxResults);
     for (const auto &cand : dpPinyin.candidates) {
-      allChineseExactSurfaces.insert(cand.surfaceForm);
       const std::string display = cand.spacedMatchedCode + " " + cand.surfaceForm;
       tryBuildAndTrack(cand.surfaceForm, display, cand.effectiveWeight,
                        CandidateEntry::Source::DpPinyinSegment, &dpEntries);
     }
-  }
-
-  // 零歧义分隔符自动直出判定（FR-010 / 020 FR-004 & Q2=A）：
-  if (allowAutoResolve && m_options.autoResolveUnambiguous &&
-      (m_options.enableGwoyeuRadicals || m_options.enableXiaohe) &&
-      !m_commonEnglishWords.contains(lowerToken) && hasAuxExactHit &&
-      !gwoyeuTailAmbiguous && allChineseExactSurfaces.size() == 1u) {
-    cell.autoResolvedSurface = QString::fromStdString(*allChineseExactSurfaces.begin());
   }
 
   // 渐进前缀匹配（仅长度 >= 2 触发，最大溢出 maxPrefixOverreach = 6）
@@ -497,10 +458,8 @@ PinyinLattice FastCorrector::buildLattice(const QString &rawInput, int cursorPos
   lattice.cells.reserve(spans.size());
   for (std::size_t idx = 0; idx < spans.size(); ++idx) {
     const bool enablePrefixPrediction = (static_cast<int>(idx) == lattice.currentTokenIndex);
-    const bool allowAutoResolve =
-        !spans[idx].isPunctuation && !enablePrefixPrediction && (spans[idx].end < len);
     PinyinLatticeCell cell =
-        buildLatticeCell(static_cast<int>(idx), spans[idx].utf8, enablePrefixPrediction, allowAutoResolve);
+        buildLatticeCell(static_cast<int>(idx), spans[idx].utf8, enablePrefixPrediction);
     cell.tokenStart = spans[idx].start;
     cell.tokenEnd = spans[idx].end;
     lattice.cells.push_back(std::move(cell));

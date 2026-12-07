@@ -170,6 +170,9 @@ QtObject {
                                             event.accepted = true
                                             SessionController.selectCandidate(num)
                                         }
+                                    } else if (event.key === Qt.Key_Tab) {
+                                        event.accepted = true
+                                        SessionController.selectCandidate(1)
                                     } else if (event.key === Qt.Key_Minus) {
                                         event.accepted = true
                                         SessionController.previousCandidatePage()

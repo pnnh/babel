@@ -267,37 +267,6 @@ Rectangle {
                     font.pixelSize: 12
                 }
             }
-
-            Row {
-                spacing: 8
-                Rectangle {
-                    width: 36
-                    height: 20
-                    radius: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: SessionController.autoResolveUnambiguousEnabled ? "#4caf50" : "#555555"
-                    Rectangle {
-                        width: 16
-                        height: 16
-                        radius: 8
-                        color: "#ffffff"
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: SessionController.autoResolveUnambiguousEnabled ? parent.width - width - 2 : 2
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: SessionController.autoResolveUnambiguousEnabled = !SessionController.autoResolveUnambiguousEnabled
-                    }
-                }
-                Text {
-                    width: settingsPanel.width - 68
-                    anchors.verticalCenter: parent.verticalCenter
-                    wrapMode: Text.WordWrap
-                    text: "无歧义编码自动转写（敲空格/标点结束非英文且零歧义唯一国罗/小鹤编码时直出汉字）"
-                    color: "#aaaaaa"
-                    font.pixelSize: 12
-                }
-            }
         }
 
         // 016-neural-context-reranker（T010）：轻量本地语义上下文重排开关与模型可用性状态展示
