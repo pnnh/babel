@@ -1,0 +1,40 @@
+babel/content/Main.qml
+  s_8a9e212dc51850::t_023b18d8b01177 65,151-152,367,375,398,401-402,418,441
+babel/content/SettingsPanel.qml
+  s_8a9e212dc51850::t_15761b576f75ea 132
+babel/src/session/SessionController.cpp
+  s_8a9e212dc51850::t_e7719dd3fe4700 470-474,657-661,707-710,804-807,824,1049-1057,1059-1063,1128-1137,1141-1142,1146,1154,1158-1174,1179-1180,1283-1286,1324-1330,1405-1409,1451,1455
+babel/src/session/SessionController.h
+  s_8a9e212dc51850::t_816570cef32a40 7-8,157-158,204-205,272-273,335-336
+babel/src/slowpath/LlmEngine.cpp
+  s_8a9e212dc51850::t_b16cf99fd7ee2c 77-79,83-87,91-119,122,128,142-146,152-155,158-159,168-173,190-194,205
+macos/BabelInputMethod/BabelInputController.swift
+  s_8a9e212dc51850::t_4bcd650a216efb 102,104,107-108
+macos/BabelInputMethod/CandidatePanel.swift
+  s_8a9e212dc51850::t_1c8257063fb378 3,150
+tests/session/SessionControllerTest.cpp
+  s_8a9e212dc51850::t_2c2be1830e3e80 373-377,1312-1437
+tests/slowpath/LlmEngineGenerateTest.cpp
+  s_8a9e212dc51850::t_d1d6c799fe969c 4,9,43,72,82,92,95-122,124,127,130-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cd152c826d0a51d631cf8e325346dd535a329945",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_8a9e212dc51850": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "66cf51fd-8a73-49d2-94cd-e27b8d61327d",
+        "model": "grok-4.7"
+      },
+      "human_author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
