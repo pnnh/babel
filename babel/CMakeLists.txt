@@ -58,6 +58,7 @@ file(GLOB DICTIONARY_SOURCES
         content/dictionaries/*.dict.yaml
         content/dictionaries/LICENSE-rime-frost.txt
         content/dictionaries/NOTICE-rime-frost.txt
+        content/dictionaries/NOTICE-english-wordfreq.txt
         content/dictionaries/common-english-words.txt
         content/dictionaries/schemes/xiaohe_shapes.tsv
         content/dictionaries/schemes/gwoyeu_8105.dict.yaml

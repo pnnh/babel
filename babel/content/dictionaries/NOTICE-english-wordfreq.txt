@@ -1,0 +1,10 @@
+Third-Party Data Notice — English Wordform Frequency Table (common-english-words.txt)
+===================================================================================
+
+The bundled English wordform list (`common-english-words.txt`) includes surface-form
+frequencies derived from `wordfreq` (https://github.com/rspeer/wordfreq),
+combined with curated technical terminology and fallback lemmas from `COCA60000.txt`.
+
+- `wordfreq` source code: Apache License 2.0
+- `wordfreq` frequency data: Creative Commons Attribution-ShareAlike 4.0 (CC-BY-SA 4.0)
+  https://creativecommons.org/licenses/by-sa/4.0/

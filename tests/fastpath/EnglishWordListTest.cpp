@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -85,5 +88,94 @@ TEST(EnglishWordListTest, QueryByPrefixEnforcesMaxOverreachWithoutDroppingHighFr
   for (const auto &m : hits) {
     EXPECT_LE(m.word.size(), 2u + 6u);
   }
+}
+
+TEST(EnglishWordListTest, LoadFromFileParsesTwoColumnWeightsCommentsAndInvalidRowsSafely) {
+  const auto tmpDir = std::filesystem::temp_directory_path() / "babel_english_wordlist_test";
+  std::filesystem::create_directories(tmpDir);
+  const auto weightedPath = tmpDir / "weighted_words.txt";
+  {
+    std::ofstream out(weightedPath);
+    out << "# 注释行必须忽略\n";
+    out << "\n";
+    out << "develop\t1200\n";
+    out << "developing\t3500.5\n";
+    out << "Developer\t2400\n";
+    out << "developer\t900\n";      // 同名取较高权重 2400
+    out << "brokenZero\t0\n";       // 非正权重降级兜底 1.0
+    out << "brokenNeg\t-15\n";      // 负权重降级兜底 1.0
+    out << "brokenText\tabc\n";     // 非法数字降级兜底 1.0
+    out << "brokenNan\tnan\n";      // NaN 降级兜底 1.0
+    out << "bareword\n";            // 混合单列词按 1.0 兜底
+  }
+
+  const auto weighted = EnglishWordList::loadFromFile(weightedPath);
+  EXPECT_EQ(weighted.size(), 8u);
+  EXPECT_DOUBLE_EQ(weighted.wordWeight("developing"), 3500.5);
+  EXPECT_DOUBLE_EQ(weighted.wordWeight("developer"), 2400.0);
+  EXPECT_DOUBLE_EQ(weighted.wordWeight("develop"), 1200.0);
+  EXPECT_DOUBLE_EQ(weighted.wordWeight("brokenzero"), 1.0);
+  EXPECT_DOUBLE_EQ(weighted.wordWeight("bareword"), 1.0);
+
+  const auto prefixHits = weighted.queryByPrefix("deve", 9);
+  ASSERT_EQ(prefixHits.size(), 3u);
+  EXPECT_EQ(prefixHits[0].word, "developing");
+  EXPECT_EQ(prefixHits[1].word, "developer");
+  EXPECT_EQ(prefixHits[2].word, "develop");
+
+  // 向后兼容：纯单列旧格式（含 # 注释与空行）仍按出现顺序降序赋权
+  const auto singleColPath = tmpDir / "legacy_single_col.txt";
+  {
+    std::ofstream out(singleColPath);
+    out << "# legacy header\nalpha\nBeta\nALPHA\ngamma\n";
+  }
+  const auto legacy = EnglishWordList::loadFromFile(singleColPath);
+  ASSERT_EQ(legacy.size(), 3u);
+  EXPECT_GT(legacy.wordWeight("alpha"), legacy.wordWeight("beta"));
+  EXPECT_GT(legacy.wordWeight("beta"), legacy.wordWeight("gamma"));
+
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+}
+
+TEST(EnglishWordListTest, BundledWordformDictionaryCoversInflectionsAndTechTermsAtScale) {
+  const auto dictPath =
+      std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+      "babel" / "content" / "dictionaries" / "common-english-words.txt";
+  ASSERT_TRUE(std::filesystem::exists(dictPath)) << dictPath.string();
+
+  const auto start = std::chrono::steady_clock::now();
+  const auto list = EnglishWordList::loadFromFile(dictPath);
+  const auto elapsedMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+
+  EXPECT_GE(list.size(), 100000u);
+  EXPECT_LE(list.size(), 120000u);
+  EXPECT_LT(elapsedMs, 1500) << "loadFromFile took " << elapsedMs << "ms";
+
+  const std::vector<std::string> criticalInflectionsAndTech = {
+      "is",       "are",         "was",       "were",        "been",      "goes",     "went",
+      "gone",     "writes",      "wrote",     "written",     "writing",   "buys",     "bought",
+      "teaches",  "taught",      "builds",    "built",       "develops",  "developed","developing",
+      "developer","developers",  "studies",   "systems",     "children",  "mice",     "happier",
+      "happiest", "analyzes",    "analyzing", "implements",  "implementing",
+      "api",      "sdk",         "cli",       "ui",          "ux",        "ip",       "ai",
+      "llm",      "docker",      "github",    "async",       "config",    "refactor", "frontend",
+      "backend",  "webhook",
+  };
+  for (const auto &word : criticalInflectionsAndTech) {
+    EXPECT_TRUE(list.contains(word)) << "Missing wordform: " << word;
+    EXPECT_GT(list.wordWeight(word), 0.0) << "Zero weight for: " << word;
+  }
+
+  // 真实词频验证："is" 权重显著大于 "developing"，且前缀补全能搜出关键变形
+  EXPECT_GT(list.wordWeight("is"), list.wordWeight("developing"));
+
+  const auto boughHits = list.queryByPrefix("bough", 9);
+  EXPECT_TRUE(std::any_of(boughHits.begin(), boughHits.end(),
+                          [](const auto &m) { return m.word == "bought"; }));
+  const auto implHits = list.queryByPrefix("implementi", 9);
+  EXPECT_TRUE(std::any_of(implHits.begin(), implHits.end(),
+                          [](const auto &m) { return m.word == "implementing"; }));
 }
 

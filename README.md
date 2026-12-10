@@ -39,7 +39,7 @@ Babel 是一款**全程本地离线运行**的桌面端双流混合输入法（�
 
 ### 1. 无模式切换中英混输与高频英文保护
 - **统一分词与策略 A**：按空白及半/全角标点（含 `` ` ``）自动分词，刻意保留 `-`、`_`、`＿` 以保护英文复合词与代码标识符；未手动选词时默认保留用户输入文本。
-- **6 万词级英文保护**：内置高频英文词表（`common-english-words.txt`），任何命中高频英文的词元，`ExactEnglish` 恒居第 1 候选且绝不被静默转写为汉字。
+- **11.5 万词形英文保护**：内置基于真实表层词形与词频的高频英文词表（`common-english-words.txt`，涵盖不规则/规则屈折变形及常见开发/职场缩写），任何命中高频英文的词元，`ExactEnglish` 恒居第 1 候选且按真实词频提供补全排序。
 
 ### 2. 多中文方案按需自由组合
 可在设置面板独立开关以下方案（支持任意非全空组合，按 **英文 > 国罗 > 全拼 > 小鹤** 固定优先级排序且同词形自动去重）：
@@ -189,7 +189,7 @@ Babel **默认扫描 `~/.local/models/`**（单元测试自动隔离至临时目
 ## 词库构建与自定义扩展
 
 - **随包词库数据与热更新机制**：
-  - 随包内置白霜 `1.0.6` 精简全拼（`8105` + Top 10 万）、高频英文（6 万）、小鹤 8105 鹤形（动态派生 3 万四码词）、纯国罗（`8105` + Top 10 万 + `gwoyeu_radicals.tsv`）。
+  - 随包内置白霜 `1.0.6` 精简全拼（`8105` + Top 10 万）、高频英文（`11.5` 万真实表层词形，源自 `wordfreq` + IT 词汇增补 + `COCA60000` 兜底）、小鹤 8105 鹤形（动态派生 3 万四码词）、纯国罗（`8105` + Top 10 万 + `gwoyeu_radicals.tsv`）。
   - 首次启动或版本号更新时，[main.cpp](babel/main.cpp) 会依据 `.bundled-dict-version` 自动将内嵌词库部署至平台标准用户数据目录（如 macOS 下 `~/Library/Application Support/Babel/dictionaries/`）并重建派生索引 `dictionary.sqlite3`。
 - **用户自定义词库（升级无损保留）**：
   - 你可以将符合 Rime 三列 TSV 格式（`词条<TAB>空格分隔拼音<TAB>权重`）的自定义 `.dict.yaml` 文件直接放入上述 `dictionaries/` 根目录；应用重建索引时会自动合并用户词库，且版本升级绝不覆盖用户自定义词库与个人选词库 `user_lexicon.sqlite3`。
@@ -219,4 +219,5 @@ Babel **默认扫描 `~/.local/models/`**（单元测试自动隔离至临时目
   - 中文全拼基础词库与 7 亿语料权重源自 [gaboolic/rime-frost](https://github.com/gaboolic/rime-frost/tree/1.0.6)（GPL-3.0），衍生自 [iDvel/rime-ice](https://github.com/iDvel/rime-ice)。
   - 小鹤双拼鹤形码数据源自 [boomker/rime-fast-xhup](https://github.com/boomker/rime-fast-xhup)（LGPL-3.0）。
   - 康熙部首义符数据源自 Unicode `Unihan_IRGSources.txt`（`kRSUnicode`，Unicode License）。
+  - 英文词形词频表基于 [rspeer/wordfreq](https://github.com/rspeer/wordfreq)（代码 Apache-2.0，词频数据 CC-BY-SA 4.0）与精选科技词汇构建，详见 [NOTICE-english-wordfreq.txt](babel/content/dictionaries/NOTICE-english-wordfreq.txt)。
   - 本地推理引擎基于 [llama.cpp](https://github.com/ggml-org/llama.cpp)，默认支持 [Qwen2.5](https://github.com/QwenLM/Qwen2.5) 系列量化模型；词库许可与分发细则详见 [NOTICE-rime-frost.txt](babel/content/dictionaries/NOTICE-rime-frost.txt)。

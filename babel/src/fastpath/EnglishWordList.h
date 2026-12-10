@@ -12,7 +12,7 @@ namespace babel::fastpath {
 /// 高频英文常用词表及限深词频前缀 Trie。
 ///
 /// 数据来源：随包分发的 `babel/content/dictionaries/common-english-words.txt`
-/// （按词频从高到低排列，保留首次出现顺序映射为降序权重）。
+/// （支持两列 `word<TAB>weight` 真实词频权重与 `#` 注释行，同时 100% 向后兼容纯单列 `word` 格式）。
 class EnglishWordList {
  public:
   struct PrefixMatch {
@@ -25,7 +25,7 @@ class EnglishWordList {
 
   EnglishWordList() = default;
 
-  /// 从纯文本文件加载词表（每行一个英文单词，忽略空行，大小写不敏感）。
+  /// 从纯文本文件加载词表（支持 `word<TAB>weight` 两列真实词频与 `#` 注释行，兼容纯单列 `word`，大小写不敏感）。
   /// 文件不存在/无法打开时返回空词表。
   static EnglishWordList loadFromFile(const std::filesystem::path &path);
 
@@ -58,9 +58,16 @@ class EnglishWordList {
     TrieNode() { asciiChildren.fill(-1); }
   };
 
+  struct WordEntry {
+    std::string word;
+    double weight = 0.0;
+    std::size_t order = 0;
+  };
+
   static constexpr std::size_t kCachedTopLimit = 16;
 
   void buildIndexFromUniqueWords(const std::vector<std::string> &uniqueWords);
+  void buildIndexFromEntries(std::vector<WordEntry> entries);
   int findChild(int nodeIdx, char ch) const;
   int getOrCreateChild(int nodeIdx, char ch);
   void collectSubtreeWords(int nodeIdx, std::size_t depthBelowPrefix, std::size_t maxOverreach,

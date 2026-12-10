@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <unordered_set>
 
@@ -31,23 +33,30 @@ std::string trim(const std::string &line) {
 
 }  // namespace
 
-void EnglishWordList::buildIndexFromUniqueWords(const std::vector<std::string> &uniqueWords) {
+void EnglishWordList::buildIndexFromEntries(std::vector<WordEntry> entries) {
   m_weights.clear();
   m_orderedWords.clear();
   m_nodes.clear();
 
-  if (uniqueWords.empty()) {
+  if (entries.empty()) {
     return;
   }
 
-  m_nodes.emplace_back();  // root index 0
-  m_weights.reserve(uniqueWords.size());
-  m_orderedWords.reserve(uniqueWords.size());
+  std::sort(entries.begin(), entries.end(), [](const WordEntry &a, const WordEntry &b) {
+    if (a.weight != b.weight) {
+      return a.weight > b.weight;
+    }
+    return a.order < b.order;
+  });
 
-  const std::size_t totalCount = uniqueWords.size();
+  m_nodes.emplace_back();  // root index 0
+  m_weights.reserve(entries.size());
+  m_orderedWords.reserve(entries.size());
+
+  const std::size_t totalCount = entries.size();
   for (std::size_t idx = 0; idx < totalCount; ++idx) {
-    const std::string &word = uniqueWords[idx];
-    const double weight = static_cast<double>(totalCount - idx);
+    const std::string &word = entries[idx].word;
+    const double weight = entries[idx].weight;
     m_weights.emplace(word, weight);
     m_orderedWords.push_back(PrefixMatch{word, weight});
 
@@ -61,6 +70,16 @@ void EnglishWordList::buildIndexFromUniqueWords(const std::vector<std::string> &
     m_nodes[nodeIdx].isTerminal = true;
     m_nodes[nodeIdx].wordIndex = idx;
   }
+}
+
+void EnglishWordList::buildIndexFromUniqueWords(const std::vector<std::string> &uniqueWords) {
+  std::vector<WordEntry> entries;
+  entries.reserve(uniqueWords.size());
+  const std::size_t totalCount = uniqueWords.size();
+  for (std::size_t idx = 0; idx < totalCount; ++idx) {
+    entries.push_back(WordEntry{uniqueWords[idx], static_cast<double>(totalCount - idx), idx});
+  }
+  buildIndexFromEntries(std::move(entries));
 }
 
 int EnglishWordList::findChild(int nodeIdx, char ch) const {
@@ -123,20 +142,83 @@ EnglishWordList EnglishWordList::loadFromFile(const std::filesystem::path &path)
   if (!in.is_open()) {
     return result;
   }
-  std::vector<std::string> uniqueWords;
-  std::unordered_set<std::string> seen;
+
+  struct RawParsedRow {
+    std::string word;
+    bool hasExplicitWeight = false;
+    double weight = 0.0;
+    std::size_t order = 0;
+  };
+
+  std::vector<RawParsedRow> rawRows;
+  bool anyExplicitWeight = false;
+  std::size_t lineOrder = 0;
   std::string line;
   while (std::getline(in, line)) {
     const std::string trimmed = trim(line);
-    if (trimmed.empty()) {
+    if (trimmed.empty() || trimmed.front() == '#') {
       continue;
     }
-    std::string lower = toLowerAscii(trimmed);
-    if (seen.insert(lower).second) {
-      uniqueWords.push_back(std::move(lower));
+
+    std::size_t splitPos = 0;
+    while (splitPos < trimmed.size() && !std::isspace(static_cast<unsigned char>(trimmed[splitPos]))) {
+      ++splitPos;
+    }
+    std::string word = toLowerAscii(trimmed.substr(0, splitPos));
+    if (word.empty()) {
+      continue;
+    }
+
+    bool hasWeight = false;
+    double parsedWeight = 0.0;
+    if (splitPos < trimmed.size()) {
+      const std::string weightToken = trim(trimmed.substr(splitPos));
+      if (!weightToken.empty()) {
+        char *endPtr = nullptr;
+        const double candidate = std::strtod(weightToken.c_str(), &endPtr);
+        if (endPtr != weightToken.c_str() && *endPtr == '\0' && std::isfinite(candidate) && candidate > 0.0) {
+          hasWeight = true;
+          parsedWeight = candidate;
+          anyExplicitWeight = true;
+        }
+      }
+    }
+
+    rawRows.push_back(RawParsedRow{std::move(word), hasWeight, parsedWeight, lineOrder++});
+  }
+
+  if (!anyExplicitWeight) {
+    std::vector<std::string> uniqueWords;
+    uniqueWords.reserve(rawRows.size());
+    std::unordered_set<std::string> seen;
+    for (auto &row : rawRows) {
+      if (seen.insert(row.word).second) {
+        uniqueWords.push_back(std::move(row.word));
+      }
+    }
+    result.buildIndexFromUniqueWords(uniqueWords);
+    return result;
+  }
+
+  std::unordered_map<std::string, WordEntry> deduped;
+  deduped.reserve(rawRows.size());
+  for (const auto &row : rawRows) {
+    const double effWeight = row.hasExplicitWeight ? row.weight : 1.0;
+    auto it = deduped.find(row.word);
+    if (it == deduped.end()) {
+      deduped.emplace(row.word, WordEntry{row.word, effWeight, row.order});
+    } else if (effWeight > it->second.weight) {
+      it->second.weight = effWeight;
+      it->second.order = row.order;
     }
   }
-  result.buildIndexFromUniqueWords(uniqueWords);
+
+  std::vector<WordEntry> entries;
+  entries.reserve(deduped.size());
+  for (auto &kv : deduped) {
+    entries.push_back(std::move(kv.second));
+  }
+  result.buildIndexFromEntries(std::move(entries));
   return result;
 }
 

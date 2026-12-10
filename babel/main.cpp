@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <system_error>
 #include <thread>
@@ -26,10 +27,10 @@
 
 namespace {
 
-/// 017-rime-frost-dictionary-upgrade（T005）：首次启动或随包词库版本变化时，从内嵌
-/// Qt 资源覆盖部署随包词库与许可声明文件、删除旧署名文件并清理派生索引库，仅在全部
-/// 成功后写入版本哨兵（绝不触碰 `user_lexicon.sqlite3`、`common-english-words.txt`、
-/// `static-bigrams.tsv` 或用户自定义 `.dict.yaml`）。
+/// 025-english-wordform-dict-upgrade：首次启动或随包词库版本变化时，从内嵌 Qt 资源
+/// 覆盖部署随包词库与许可声明文件（含 `common-english-words.txt` 与
+/// `NOTICE-english-wordfreq.txt`）、删除旧署名文件并清理派生索引库，仅在全部成功后写入
+/// 版本哨兵（绝不触碰 `user_lexicon.sqlite3`、`static-bigrams.tsv` 或用户自定义 `.dict.yaml`）。
 void deployBundledDictionariesIfNeeded() {
   const std::filesystem::path destDir = babel::fastpath::DictionaryPaths::conventionalDictionaryDirectory();
   const std::string expectedVersion = babel::fastpath::DictionaryPaths::kBundledDictionaryVersion;
@@ -53,6 +54,8 @@ void deployBundledDictionariesIfNeeded() {
       "8105.dict.yaml",
       "LICENSE-rime-frost.txt",
       "NOTICE-rime-frost.txt",
+      "NOTICE-english-wordfreq.txt",
+      "common-english-words.txt",
       "schemes/xiaohe_shapes.tsv",
       "schemes/gwoyeu_8105.dict.yaml",
       "schemes/gwoyeu_top100k.dict.yaml",
@@ -101,7 +104,7 @@ void deployBundledDictionariesIfNeeded() {
                  copiedCount, expectedVersion, destDir.string());
   } else {
     spdlog::warn("main: 随包词库同步未完全成功（copied={}/{}, dbResetOk={}），暂不写入版本哨兵以便下次重试",
-                 copiedCount, 8, dbResetOk);
+                 copiedCount, static_cast<int>(std::size(kBundledFiles)), dbResetOk);
   }
 }
 
