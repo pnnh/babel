@@ -3,6 +3,10 @@ import InputMethodKit
 
 @objc(BabelInputController)
 public class BabelInputController: IMKInputController {
+    /// Apple IMKTextInput 标准空范围哨兵：location=NSNotFound 时 length 必须为 0，
+    /// 避免部分宿主编辑器将 length=NSNotFound 误解析为大范围替换而误删光标前已上屏内容
+    private static let kNotFoundRange = NSRange(location: NSNotFound, length: 0)
+
     private let ipcClient = IpcClient()
     private var hasMarkedText: Bool = false
     private weak var lastClient: (IMKTextInput & NSObjectProtocol)?
@@ -10,6 +14,15 @@ public class BabelInputController: IMKInputController {
     private var previewPollTimer: Timer?
     private var currentInputMode: String = "Word"
     private var currentClientAppId: String = "default"
+
+    private func describeClientState(_ client: (IMKTextInput & NSObjectProtocol)?) -> String {
+        guard let client = client else {
+            return "client=nil hasMarked=\(hasMarkedText)"
+        }
+        let sel = client.selectedRange()
+        let mk = client.markedRange()
+        return "sel=(\(sel.location),\(sel.length)) mk=(\(mk.location),\(mk.length)) hasMarked=\(hasMarkedText)"
+    }
 
     private func resolveClientAppId(_ client: (IMKTextInput & NSObjectProtocol)?) -> String {
         if let bundleId = client?.bundleIdentifier(), !bundleId.isEmpty {
@@ -110,14 +123,17 @@ public class BabelInputController: IMKInputController {
             hasMarkedText = false
             return
         }
+        let beforeState = describeClientState(activeClient)
         let empty = NSAttributedString(string: "")
         activeClient.setMarkedText(
             empty,
             selectionRange: NSRange(location: 0, length: 0),
-            replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+            replacementRange: Self.kNotFoundRange
         )
         hasMarkedText = false
-        BabelLogger.event.debug("Cleared client markedText")
+        let afterState = describeClientState(activeClient)
+        BabelLogger.event.debug("clearClientMarkedText: before=[\(beforeState, privacy: .public)] after=[\(afterState, privacy: .public)]")
+        BabelLogger.logImk("imk", "clearClientMarkedText app=\(currentClientAppId) before=[\(beforeState)] after=[\(afterState)]")
     }
 
     override public func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -164,7 +180,10 @@ public class BabelInputController: IMKInputController {
             if result.action == "COMMIT_TEXT", let activeClient = client ?? lastClient {
                 clearClientMarkedText(activeClient)
                 if !result.commitText.isEmpty {
-                    activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+                    let beforeState = describeClientState(activeClient)
+                    activeClient.insertText(result.commitText, replacementRange: Self.kNotFoundRange)
+                    let afterState = describeClientState(activeClient)
+                    BabelLogger.logImk("commit", "Option+\\ insertText app=\(appId) len=\(result.commitText.count) before=[\(beforeState)] after=[\(afterState)]")
                 }
             } else {
                 clearClientMarkedText(client)
@@ -174,6 +193,7 @@ public class BabelInputController: IMKInputController {
                 CandidatePanel.shared.hide()
                 CandidatePanel.shared.showModeHud(mode: result.inputMode, cursorRect: rect)
             }
+            BabelLogger.logImk("lifecycle", "Option+\\ toggled app=\(appId) mode=\(result.inputMode)")
             return true
         }
 
@@ -210,7 +230,7 @@ public class BabelInputController: IMKInputController {
         })
         let modifiers = Int(event.modifierFlags.rawValue)
 
-        BabelLogger.event.debug("handleEvent: app=\(appId) mode=\(self.currentInputMode) keyCode=\(keyCode) chars=\(printableChars)")
+        BabelLogger.event.debug("handleEvent: app=\(appId, privacy: .public) mode=\(self.currentInputMode, privacy: .public) keyCode=\(keyCode) chars=\(printableChars, privacy: .public) \(self.describeClientState(client), privacy: .public)")
 
         guard let result = ipcClient.sendKeyDown(
             keyCode: keyCode,
@@ -218,18 +238,27 @@ public class BabelInputController: IMKInputController {
             modifiers: modifiers,
             clientAppId: appId
         ) else {
-            // IPC 不可达时清理残留预编辑并无感降级为直通英文，严禁丢键
+            let clientState = describeClientState(client)
+            if hasMarkedText && ipcClient.lastFailureWasTimeout {
+                // 预编辑态下若仅因单次 IPC 超时失败，保留当前预编辑与光标状态并消费本次事件，严禁清掉已有 preedit 或透传破坏正文
+                BabelLogger.event.error("IPC timeout while composing, preserving markedText app=\(appId, privacy: .public) keyCode=\(keyCode) \(clientState, privacy: .public)")
+                BabelLogger.logImk("ipc", "IPC timeout during preedit app=\(appId) keyCode=\(keyCode) \(clientState) -> consumed=true")
+                return true
+            }
+            // daemon 不可达或本无预编辑态时清理残留并降级为直通英文，严禁丢键
             clearClientMarkedText(client)
             MainActor.assumeIsolated {
                 CandidatePanel.shared.hide()
             }
-            BabelLogger.event.info("IPC unreachable, passing through")
+            BabelLogger.event.info("IPC unreachable (timeout=\(self.ipcClient.lastFailureWasTimeout)), passing through app=\(appId, privacy: .public) keyCode=\(keyCode) \(clientState, privacy: .public)")
+            BabelLogger.logImk("ipc", "IPC unreachable app=\(appId) keyCode=\(keyCode) timeout=\(ipcClient.lastFailureWasTimeout) \(clientState) -> passthrough")
             return false
         }
 
         currentInputMode = result.inputMode
 
         guard let activeClient = client else {
+            BabelLogger.logImk("imk", "handle result without activeClient app=\(appId) mode=\(result.inputMode) keyCode=\(keyCode) action=\(result.action) consumed=\(result.consumed)")
             return result.consumed
         }
 
@@ -250,13 +279,16 @@ public class BabelInputController: IMKInputController {
                 let safeCursor = (result.cursorPosition >= 0 && result.cursorPosition <= utf16Len)
                     ? result.cursorPosition
                     : utf16Len
+                let beforeState = describeClientState(activeClient)
                 activeClient.setMarkedText(
                     markedString,
                     selectionRange: NSRange(location: safeCursor, length: 0),
-                    replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+                    replacementRange: Self.kNotFoundRange
                 )
                 hasMarkedText = true
-                BabelLogger.event.debug("Updated markedText: \(result.markedText)")
+                let afterState = describeClientState(activeClient)
+                BabelLogger.event.debug("setMarkedText: app=\(appId, privacy: .public) len=\(utf16Len) cursor=\(safeCursor) before=[\(beforeState, privacy: .public)] after=[\(afterState, privacy: .public)]")
+                BabelLogger.logImk("imk", "UPDATE_PREEDIT app=\(appId) mode=\(result.inputMode) keyCode=\(keyCode) markedLen=\(utf16Len) cursor=\(safeCursor) before=[\(beforeState)] after=[\(afterState)]")
 
                 if result.previewText.isEmpty && result.candidates.isEmpty && result.candidateHint.isEmpty {
                     MainActor.assumeIsolated {
@@ -277,9 +309,14 @@ public class BabelInputController: IMKInputController {
             MainActor.assumeIsolated {
                 CandidatePanel.shared.hide()
             }
+            let beforeState = describeClientState(activeClient)
             // 原子化上屏最终文本，无需剪贴板中转
-            activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
-            BabelLogger.commit.info("Committed text via insertText: \(result.commitText)")
+            activeClient.insertText(result.commitText, replacementRange: Self.kNotFoundRange)
+            let afterState = describeClientState(activeClient)
+            BabelLogger.commit.info("insertText: app=\(appId, privacy: .public) len=\(result.commitText.count) before=[\(beforeState, privacy: .public)] after=[\(afterState, privacy: .public)]")
+            BabelLogger.logImk("commit", "COMMIT_TEXT app=\(appId) mode=\(result.inputMode) keyCode=\(keyCode) commitLen=\(result.commitText.count) before=[\(beforeState)] after=[\(afterState)]")
+        } else {
+            BabelLogger.logImk("imk", "NONE app=\(appId) mode=\(result.inputMode) keyCode=\(keyCode) consumed=\(result.consumed) \(describeClientState(activeClient))")
         }
 
         return result.consumed
@@ -292,18 +329,17 @@ public class BabelInputController: IMKInputController {
             lastClient = client
         }
         currentClientAppId = resolveClientAppId(client ?? lastClient)
-        BabelLogger.lifecycle.info("activateServer called app=\(self.currentClientAppId)")
+        let clientState = describeClientState(client ?? lastClient)
+        BabelLogger.lifecycle.info("activateServer called app=\(self.currentClientAppId, privacy: .public) \(clientState, privacy: .public)")
+        BabelLogger.logImk("lifecycle", "activateServer app=\(currentClientAppId) \(clientState)")
         _ = ipcClient.connectIfNeeded()
         if let synced = ipcClient.syncMode(clientAppId: currentClientAppId) {
             currentInputMode = synced.inputMode
         }
-        let rect = resolveCursorRect(for: client ?? lastClient)
-        let activeMode = currentInputMode
         MainActor.assumeIsolated {
             CandidatePanel.shared.onTeachingCapClicked = { [weak self] in
                 self?.handleTeachingCapClicked()
             }
-            CandidatePanel.shared.showModeHud(mode: activeMode, cursorRect: rect)
         }
     }
 
@@ -339,7 +375,10 @@ public class BabelInputController: IMKInputController {
             if result.action == "COMMIT_TEXT", let activeClient = self.client() ?? lastClient {
                 clearClientMarkedText(activeClient)
                 if !result.commitText.isEmpty {
-                    activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+                    let beforeState = describeClientState(activeClient)
+                    activeClient.insertText(result.commitText, replacementRange: Self.kNotFoundRange)
+                    let afterState = describeClientState(activeClient)
+                    BabelLogger.logImk("commit", "Menu switch insertText app=\(appId) len=\(result.commitText.count) before=[\(beforeState)] after=[\(afterState)]")
                 }
             } else {
                 clearClientMarkedText(self.client() ?? lastClient)
@@ -349,11 +388,14 @@ public class BabelInputController: IMKInputController {
                 CandidatePanel.shared.hide()
                 CandidatePanel.shared.showModeHud(mode: result.inputMode, cursorRect: rect)
             }
+            BabelLogger.logImk("lifecycle", "Menu switched app=\(appId) mode=\(result.inputMode)")
         }
     }
 
     override public func deactivateServer(_ sender: Any!) {
-        BabelLogger.lifecycle.info("deactivateServer called")
+        let targetClient = (sender as? (IMKTextInput & NSObjectProtocol)) ?? lastClient
+        BabelLogger.lifecycle.info("deactivateServer called app=\(self.currentClientAppId, privacy: .public) \(self.describeClientState(targetClient), privacy: .public)")
+        BabelLogger.logImk("lifecycle", "deactivateServer app=\(currentClientAppId) \(describeClientState(targetClient))")
         stopPreviewPolling()
         clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
         MainActor.assumeIsolated {
@@ -364,7 +406,9 @@ public class BabelInputController: IMKInputController {
     }
 
     override public func commitComposition(_ sender: Any!) {
-        BabelLogger.lifecycle.info("commitComposition called")
+        let targetClient = (sender as? (IMKTextInput & NSObjectProtocol)) ?? lastClient
+        BabelLogger.lifecycle.info("commitComposition called app=\(self.currentClientAppId, privacy: .public) \(self.describeClientState(targetClient), privacy: .public)")
+        BabelLogger.logImk("lifecycle", "commitComposition app=\(currentClientAppId) \(describeClientState(targetClient))")
         stopPreviewPolling()
         clearClientMarkedText(sender as? (IMKTextInput & NSObjectProtocol))
         MainActor.assumeIsolated {

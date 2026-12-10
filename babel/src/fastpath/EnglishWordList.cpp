@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <queue>
 #include <unordered_set>
 
 namespace babel::fastpath {
@@ -61,8 +62,10 @@ void EnglishWordList::buildIndexFromEntries(std::vector<WordEntry> entries) {
     m_orderedWords.push_back(PrefixMatch{word, weight});
 
     int nodeIdx = 0;
+    m_nodes[nodeIdx].minSubtreeWordIndex = std::min(m_nodes[nodeIdx].minSubtreeWordIndex, idx);
     for (char ch : word) {
       nodeIdx = getOrCreateChild(nodeIdx, ch);
+      m_nodes[nodeIdx].minSubtreeWordIndex = std::min(m_nodes[nodeIdx].minSubtreeWordIndex, idx);
       if (m_nodes[nodeIdx].topIndices.size() < kCachedTopLimit) {
         m_nodes[nodeIdx].topIndices.push_back(idx);
       }
@@ -114,27 +117,7 @@ int EnglishWordList::getOrCreateChild(int nodeIdx, char ch) {
   return newIdx;
 }
 
-void EnglishWordList::collectSubtreeWords(int nodeIdx, std::size_t depthBelowPrefix, std::size_t maxOverreach,
-                                          std::vector<std::size_t> &outIndices) const {
-  if (nodeIdx < 0 || static_cast<std::size_t>(nodeIdx) >= m_nodes.size() || depthBelowPrefix > maxOverreach) {
-    return;
-  }
-  const auto &node = m_nodes[nodeIdx];
-  if (node.isTerminal) {
-    outIndices.push_back(node.wordIndex);
-  }
-  if (depthBelowPrefix >= maxOverreach) {
-    return;
-  }
-  for (int childIdx : node.asciiChildren) {
-    if (childIdx >= 0) {
-      collectSubtreeWords(childIdx, depthBelowPrefix + 1, maxOverreach, outIndices);
-    }
-  }
-  for (const auto &entry : node.extraChildren) {
-    collectSubtreeWords(entry.second, depthBelowPrefix + 1, maxOverreach, outIndices);
-  }
-}
+// 已废弃全子树 DFS，由 queryByPrefix 内的分支定界 Top-K 堆遍历替代
 
 EnglishWordList EnglishWordList::loadFromFile(const std::filesystem::path &path) {
   EnglishWordList result;
@@ -252,15 +235,69 @@ std::vector<EnglishWordList::PrefixMatch> EnglishWordList::queryByPrefix(const s
     }
   }
 
-  std::vector<std::size_t> allIndices;
-  collectSubtreeWords(nodeIdx, 0, maxOverreach, allIndices);
-  // 下标升序等价于词频权重降序
-  std::sort(allIndices.begin(), allIndices.end());
-  const std::size_t count = std::min(maxResults, allIndices.size());
+  // 下标升序等价于词频权重降序；使用容量上限为 maxResults 的最大堆执行分支定界剪枝
+  std::priority_queue<std::size_t> worstBestHeap;
+  const auto pushCandidate = [&](std::size_t wordIdx) {
+    if (worstBestHeap.size() < maxResults) {
+      worstBestHeap.push(wordIdx);
+    } else if (wordIdx < worstBestHeap.top()) {
+      worstBestHeap.pop();
+      worstBestHeap.push(wordIdx);
+    }
+  };
+
+  auto dfs = [&](auto &self, int curIdx, std::size_t depthBelowPrefix) -> void {
+    if (curIdx < 0 || static_cast<std::size_t>(curIdx) >= m_nodes.size() || depthBelowPrefix > maxOverreach) {
+      return;
+    }
+    const auto &node = m_nodes[curIdx];
+    if (worstBestHeap.size() >= maxResults && node.minSubtreeWordIndex >= worstBestHeap.top()) {
+      return;
+    }
+    if (node.isTerminal) {
+      pushCandidate(node.wordIndex);
+    }
+    if (depthBelowPrefix >= maxOverreach) {
+      return;
+    }
+
+    std::vector<std::pair<std::size_t, int>> orderedChildren;
+    orderedChildren.reserve(26 + node.extraChildren.size());
+    for (int childIdx : node.asciiChildren) {
+      if (childIdx >= 0) {
+        orderedChildren.emplace_back(m_nodes[childIdx].minSubtreeWordIndex, childIdx);
+      }
+    }
+    for (const auto &entry : node.extraChildren) {
+      if (entry.second >= 0) {
+        orderedChildren.emplace_back(m_nodes[entry.second].minSubtreeWordIndex, entry.second);
+      }
+    }
+    std::sort(orderedChildren.begin(), orderedChildren.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+
+    for (const auto &[childMinIdx, childIdx] : orderedChildren) {
+      if (worstBestHeap.size() >= maxResults && childMinIdx >= worstBestHeap.top()) {
+        break;
+      }
+      self(self, childIdx, depthBelowPrefix + 1);
+    }
+  };
+
+  dfs(dfs, nodeIdx, 0);
+
+  std::vector<std::size_t> topIndices;
+  topIndices.reserve(worstBestHeap.size());
+  while (!worstBestHeap.empty()) {
+    topIndices.push_back(worstBestHeap.top());
+    worstBestHeap.pop();
+  }
+  std::sort(topIndices.begin(), topIndices.end());
+
   std::vector<PrefixMatch> results;
-  results.reserve(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    results.push_back(m_orderedWords[allIndices[i]]);
+  results.reserve(topIndices.size());
+  for (std::size_t idx : topIndices) {
+    results.push_back(m_orderedWords[idx]);
   }
   return results;
 }

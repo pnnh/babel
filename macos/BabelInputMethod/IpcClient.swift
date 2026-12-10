@@ -27,6 +27,8 @@ public final class IpcClient {
     private var socketFd: Int32 = -1
     private var seq: UInt64 = 0
     private let socketPath: String
+    /// 记录最近一次 IPC 请求失败是否由读写超时（EAGAIN/EWOULDBLOCK）触发
+    public private(set) var lastFailureWasTimeout: Bool = false
 
     public init(customPath: String? = nil) {
         if let customPath = customPath {
@@ -54,8 +56,8 @@ public final class IpcClient {
             return false
         }
 
-        // 设置读写超时 100ms，兼顾响应实时性与系统调度抖动容忍度，避免误触发断连
-        var timeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        // 设置读写超时 500ms，兼顾系统调度抖动容忍度与实时体验
+        var timeout = timeval(tv_sec: 0, tv_usec: 500_000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
@@ -179,8 +181,10 @@ public final class IpcClient {
     }
 
     private func sendRequest(type: String, payload: [String: Any]) -> KeyDownResult? {
+        lastFailureWasTimeout = false
         guard connectIfNeeded() else {
             BabelLogger.ipc.error("\(type) aborted: unable to connect to socket \(self.socketPath)")
+            BabelLogger.logImk("ipc", "\(type) aborted: connect failed socket=\(self.socketPath)")
             return nil
         }
 
@@ -204,7 +208,10 @@ public final class IpcClient {
         let writeHeader = Darwin.write(socketFd, &header, 4)
         guard writeHeader == 4 else {
             let err = errno
-            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeHeader failed: ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            let isTimeout = (err == EAGAIN || err == EWOULDBLOCK)
+            lastFailureWasTimeout = isTimeout
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeHeader failed (timeout=\(isTimeout)): ret=\(writeHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.logImk("ipc", "\(type) seq=\(currentSeq) writeHeader failed timeout=\(isTimeout) errno=\(err)")
             disconnect()
             return nil
         }
@@ -214,7 +221,10 @@ public final class IpcClient {
         }
         guard writeBody == jsonData.count else {
             let err = errno
-            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeBody failed: ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
+            let isTimeout = (err == EAGAIN || err == EWOULDBLOCK)
+            lastFailureWasTimeout = isTimeout
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) writeBody failed (timeout=\(isTimeout)): ret=\(writeBody)/\(jsonData.count), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.logImk("ipc", "\(type) seq=\(currentSeq) writeBody failed timeout=\(isTimeout) errno=\(err)")
             disconnect()
             return nil
         }
@@ -224,8 +234,11 @@ public final class IpcClient {
         let readHeader = Darwin.read(socketFd, &respLenBig, 4)
         guard readHeader == 4 else {
             let err = errno
+            let isTimeout = (err == EAGAIN || err == EWOULDBLOCK)
+            lastFailureWasTimeout = isTimeout
             let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
-            BabelLogger.ipc.error("\(type) seq=\(currentSeq) readHeader failed after \(elapsedMs)ms: ret=\(readHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.ipc.error("\(type) seq=\(currentSeq) readHeader failed after \(elapsedMs)ms (timeout=\(isTimeout)): ret=\(readHeader), errno=\(err) (\(String(cString: strerror(err))))")
+            BabelLogger.logImk("ipc", "\(type) seq=\(currentSeq) readHeader failed timeout=\(isTimeout) elapsedMs=\(String(format: "%.2f", elapsedMs)) errno=\(err)")
             disconnect()
             return nil
         }
@@ -233,6 +246,7 @@ public final class IpcClient {
         let respLen = Int(UInt32(bigEndian: respLenBig))
         guard respLen > 0 && respLen <= 1024 * 1024 else {
             BabelLogger.ipc.error("\(type) seq=\(currentSeq) invalid respLen=\(respLen)")
+            BabelLogger.logImk("ipc", "\(type) seq=\(currentSeq) invalid respLen=\(respLen)")
             disconnect()
             return nil
         }
@@ -243,8 +257,11 @@ public final class IpcClient {
             let n = Darwin.read(socketFd, &buffer[totalRead], respLen - totalRead)
             guard n > 0 else {
                 let err = errno
+                let isTimeout = (err == EAGAIN || err == EWOULDBLOCK)
+                lastFailureWasTimeout = isTimeout
                 let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startTime.uptimeNanoseconds) / 1_000_000.0
-                BabelLogger.ipc.error("\(type) seq=\(currentSeq) readBody failed after \(elapsedMs)ms: n=\(n) (\(totalRead)/\(respLen)), errno=\(err) (\(String(cString: strerror(err))))")
+                BabelLogger.ipc.error("\(type) seq=\(currentSeq) readBody failed after \(elapsedMs)ms (timeout=\(isTimeout)): n=\(n) (\(totalRead)/\(respLen)), errno=\(err) (\(String(cString: strerror(err))))")
+                BabelLogger.logImk("ipc", "\(type) seq=\(currentSeq) readBody failed timeout=\(isTimeout) elapsedMs=\(String(format: "%.2f", elapsedMs)) errno=\(err)")
                 disconnect()
                 return nil
             }

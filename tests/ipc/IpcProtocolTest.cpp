@@ -6,14 +6,17 @@
 #include "babel/src/ipc/UnixDomainSocketServer.h"
 #include "babel/src/session/SessionController.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <chrono>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
 #include <sqlite3.h>
+#include <unistd.h>
 #include <vector>
 
 using babel::fastpath::DictionaryEntry;
@@ -26,6 +29,16 @@ using babel::ipc::UnixDomainSocketServer;
 using babel::ipc::tryExtractFrame;
 
 namespace {
+
+/// 确保测试进程存在 QCoreApplication 实例，驱动 QLocalServer / QLocalSocket 异步事件循环。
+void ensureCoreApplication() {
+  if (!QCoreApplication::instance()) {
+    static int argc = 1;
+    static char argv0[] = "IpcProtocolTest";
+    static char *argv[] = {argv0, nullptr};
+    static QCoreApplication app(argc, argv);
+  }
+}
 
 std::vector<DictionaryEntry> makeImeTestDictionary() {
   std::vector<DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
@@ -543,4 +556,110 @@ TEST(IpcProtocolTest, SyncModeSerializationAndPerAppIsolation) {
   EXPECT_FALSE(server.handleKeyDown(4, "h", 0, "com.microsoft.VSCode").consumed);
   // 微信仍停留在 Word 模式正常接收输入
   EXPECT_TRUE(server.handleKeyDown(4, "h", 0, "com.tencent.xinWeChat").consumed);
+}
+
+TEST(IpcProtocolTest, MultiClientSocketBuffersIsolatedAndDisconnectPreservesActivePreedit) {
+  ensureCoreApplication();
+  const auto tmpSock =
+      std::filesystem::temp_directory_path() / ("babel-ipc-iso-" + std::to_string(::getpid()) + ".sock");
+  std::error_code ec;
+  std::filesystem::remove(tmpSock, ec);
+
+  auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
+  UnixDomainSocketServer server(corrector);
+  ASSERT_TRUE(server.start(tmpSock.string()));
+
+  const auto pumpEventsUntil = [](auto &&pred, int maxMs = 500) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(maxMs);
+    while (!pred() && std::chrono::steady_clock::now() < deadline) {
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+  };
+
+  const auto makeRequestFrame = [](uint64_t seq, const char *typeStr, const QJsonObject &payload) {
+    QJsonObject env;
+    env[QStringLiteral("seq")] = static_cast<qint64>(seq);
+    env[QStringLiteral("type")] = QString::fromLatin1(typeStr);
+    env[QStringLiteral("payload")] = payload;
+    const QByteArray json = QJsonDocument(env).toJson(QJsonDocument::Compact);
+    const uint32_t len = static_cast<uint32_t>(json.size());
+    QByteArray frame;
+    frame.reserve(4 + json.size());
+    frame.append(static_cast<char>((len >> 24) & 0xFF));
+    frame.append(static_cast<char>((len >> 16) & 0xFF));
+    frame.append(static_cast<char>((len >> 8) & 0xFF));
+    frame.append(static_cast<char>(len & 0xFF));
+    frame.append(json);
+    return frame;
+  };
+
+  QLocalSocket clientA;
+  QLocalSocket clientB;
+  clientA.connectToServer(QString::fromStdString(tmpSock.string()));
+  clientB.connectToServer(QString::fromStdString(tmpSock.string()));
+  ASSERT_TRUE(clientA.waitForConnected(1000));
+  ASSERT_TRUE(clientB.waitForConnected(1000));
+  QCoreApplication::processEvents();
+
+  // 客户端 A 先写入半包（故意分两段），验证不会与客户端 B 字节缓冲混包
+  QJsonObject payloadA;
+  payloadA[QStringLiteral("keyCode")] = 13;
+  payloadA[QStringLiteral("characters")] = QStringLiteral("w");
+  payloadA[QStringLiteral("modifiers")] = 0;
+  payloadA[QStringLiteral("clientAppId")] = QStringLiteral("app.A");
+  const QByteArray frameA = makeRequestFrame(1, "KEY_DOWN", payloadA);
+  const int splitPos = static_cast<int>(frameA.size()) / 2;
+  clientA.write(frameA.left(splitPos));
+  clientA.flush();
+  QCoreApplication::processEvents();
+
+  // 客户端 B 发送完整 HELLO 请求并独立收到完整响应
+  QJsonObject helloPayload;
+  helloPayload[QStringLiteral("clientAppId")] = QStringLiteral("app.B");
+  clientB.write(makeRequestFrame(2, "HELLO", helloPayload));
+  clientB.flush();
+  pumpEventsUntil([&]() { return clientB.bytesAvailable() >= 4; });
+  const QByteArray respBytesB = clientB.readAll();
+  ASSERT_GT(respBytesB.size(), 4);
+  std::vector<uint8_t> vecB(respBytesB.begin(), respBytesB.end());
+  const auto msgB = tryExtractFrame(vecB);
+  ASSERT_TRUE(msgB.has_value());
+  EXPECT_EQ(msgB->seq, 2u);
+  EXPECT_EQ(msgB->type, MessageType::Hello);
+
+  // 客户端 A 补齐剩余半包，服务端应成功拼出完整 'w' 预编辑
+  clientA.write(frameA.mid(splitPos));
+  clientA.flush();
+  pumpEventsUntil([&]() { return clientA.bytesAvailable() >= 4; });
+  const QByteArray respBytesA = clientA.readAll();
+  std::vector<uint8_t> vecA(respBytesA.begin(), respBytesA.end());
+  const auto msgA = tryExtractFrame(vecA);
+  ASSERT_TRUE(msgA.has_value());
+  EXPECT_EQ(msgA->seq, 1u);
+  const QJsonObject objA = QJsonDocument::fromJson(QByteArray::fromStdString(msgA->rawPayloadJson)).object();
+  EXPECT_EQ(objA.value(QStringLiteral("markedText")).toString(), QStringLiteral("w"));
+
+  // 客户端 B 断开连接（或即使连接被远端关闭）不得清空服务端活跃预编辑 'w'
+  clientB.disconnectFromServer();
+  pumpEventsUntil([&]() { return clientB.state() == QLocalSocket::UnconnectedState; });
+  QCoreApplication::processEvents();
+  EXPECT_EQ(server.pollPreview().markedText, "w");
+
+  // 即使客户端 A 被动断开（如超时断连），预编辑仍应受保护，直到显式发送 RESET
+  clientA.disconnectFromServer();
+  pumpEventsUntil([&]() { return clientA.state() == QLocalSocket::UnconnectedState; });
+  QCoreApplication::processEvents();
+  EXPECT_EQ(server.pollPreview().markedText, "w");
+
+  QLocalSocket clientC;
+  clientC.connectToServer(QString::fromStdString(tmpSock.string()));
+  ASSERT_TRUE(clientC.waitForConnected(1000));
+  clientC.write(makeRequestFrame(3, "RESET", QJsonObject()));
+  clientC.flush();
+  pumpEventsUntil([&]() { return server.pollPreview().markedText.empty(); });
+  EXPECT_TRUE(server.pollPreview().markedText.empty());
+
+  clientC.disconnectFromServer();
+  server.stop();
+  std::filesystem::remove(tmpSock, ec);
 }

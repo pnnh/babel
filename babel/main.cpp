@@ -23,6 +23,7 @@
 #include "babel/src/fastpath/RimeDictLoader.h"
 #include "babel/src/ipc/UnixDomainSocketServer.h"
 #include "babel/src/logging/DaemonLogger.h"
+#include "babel/src/session/MacOsAppNapGuard.h"
 #include "babel/src/session/SessionController.h"
 
 namespace {
@@ -189,6 +190,8 @@ int main(int argc, char *argv[]) {
   babel::logging::DaemonLogger::initialize();
 
   QApplication app(argc, argv);
+  // 禁用 macOS App Nap，避免后台常驻期间 IPC 线程被系统降频导致按键响应超时
+  babel::session::MacOsAppNapGuard appNapGuard;
   app.setQuitOnLastWindowClosed(false);
   app.setApplicationDisplayName(QStringLiteral("Babel"));
   app.setOrganizationDomain(QStringLiteral("huable.xyz"));

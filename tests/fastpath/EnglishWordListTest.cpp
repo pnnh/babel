@@ -185,3 +185,36 @@ TEST(EnglishWordListTest, BundledWordformDictionaryCoversInflectionsAndTechTerms
   }
 }
 
+TEST(EnglishWordListTest, BranchBoundPrefixQueryHandlesInterleavedWeightsAndOverreachPruning) {
+  // 构造跨分支交错权重 + 超深高频长词 + 不足 maxResults 场景：
+  // 高频深层词 "woxxxxxxxxxxxx"（超长 14，超出 wo + overreach=6）必须被严格截断，
+  // 且权重交错的浅层合规词应按权重降序精确命中，不被剪枝漏掉
+  const std::vector<std::string> words = {
+      "woxxxxxxxxxxxx",  // 权重最高，但 depth=12 > maxOverreach(6)
+      "work",            // depth=2
+      "wozzzz",          // depth=4
+      "world",           // depth=3
+      "wo",              // depth=0（本身）
+      "woaaaaaaa",       // depth=7 > maxOverreach(6)
+      "woman",           // depth=3
+      "would",           // depth=3
+  };
+  const auto list = EnglishWordList::fromWords(words);
+
+  const auto top3 = list.queryByPrefix("wo", 3, 6);
+  ASSERT_EQ(top3.size(), 3u);
+  EXPECT_EQ(top3[0].word, "work");
+  EXPECT_EQ(top3[1].word, "wozzzz");
+  EXPECT_EQ(top3[2].word, "world");
+
+  // 结果少于 maxResults 时，应返回全部 6 个深度合规词，严禁误纳入超长词
+  const auto allValid = list.queryByPrefix("wo", 20, 6);
+  ASSERT_EQ(allValid.size(), 6u);
+  EXPECT_EQ(allValid[0].word, "work");
+  EXPECT_EQ(allValid[1].word, "wozzzz");
+  EXPECT_EQ(allValid[2].word, "world");
+  EXPECT_EQ(allValid[3].word, "wo");
+  EXPECT_EQ(allValid[4].word, "woman");
+  EXPECT_EQ(allValid[5].word, "would");
+}
+

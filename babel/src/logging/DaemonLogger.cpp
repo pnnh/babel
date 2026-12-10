@@ -78,8 +78,8 @@ void DaemonLogger::initialize(const std::string &logFilePath) {
     auto logger = std::make_shared<spdlog::logger>("babel_daemon", sinks.begin(), sinks.end());
     logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%t] [%n] %v");
     logger->set_level(spdlog::level::debug);
-    // 确保 debug 级别诊断日志（如 Lattice 候选列表、慢流 Prompt/输出）实时落盘，避免缓冲区截断
-    logger->flush_on(spdlog::level::debug);
+    // 仅在 warn/error 时强制同步落盘，避免热路径 debug 日志逐条 fflush 拖慢按键响应
+    logger->flush_on(spdlog::level::warn);
 
     spdlog::set_default_logger(logger);
     if (!latestLogPath.empty()) {

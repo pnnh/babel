@@ -21,7 +21,16 @@ foreach (src_file ${BABEL_CORE_SOURCES})
     endif ()
 endforeach ()
 
+if (APPLE)
+    list(APPEND BABEL_CORE_PLATFORM_SOURCES
+            ${CMAKE_CURRENT_SOURCE_DIR}/session/MacOsAppNapGuard_mac.mm)
+endif ()
+
 add_library(babel_core STATIC ${BABEL_CORE_PLATFORM_SOURCES})
+
+if (APPLE)
+    target_link_libraries(babel_core PUBLIC "-framework Foundation")
+endif ()
 
 target_include_directories(babel_core PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}

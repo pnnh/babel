@@ -1732,3 +1732,30 @@ TEST(SessionControllerTest, SentenceSwitchOutCommitsDraftAndDirectEnglishPassesT
   ASSERT_FALSE(log.empty());
   EXPECT_EQ(log.back(), "clipboard:Today is good.");
 }
+
+TEST(SessionControllerTest, SentenceModePreservedOnNoneActionResponses) {
+  ensureCoreApplication();
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today"})));
+
+  controller.setImeInputModeForApp("com.macromates.TextMate", babel::session::InputMode::Sentence);
+
+  // 空预编辑下触发 Backspace 与未拦截 Ctrl 快捷键，均返回 action=NONE，但 inputMode 必须保持 Sentence
+  const auto emptyBackspace = controller.handleImeKeyDown(51, "", 0, "com.macromates.TextMate");
+  EXPECT_FALSE(emptyBackspace.consumed);
+  EXPECT_EQ(emptyBackspace.action, "NONE");
+  EXPECT_EQ(emptyBackspace.inputMode, "Sentence");
+
+  const auto ctrlShortcut = controller.handleImeKeyDown(0, "a", 1 << 18, "com.macromates.TextMate");
+  EXPECT_FALSE(ctrlShortcut.consumed);
+  EXPECT_EQ(ctrlShortcut.action, "NONE");
+  EXPECT_EQ(ctrlShortcut.inputMode, "Sentence");
+
+  // 验证内部模式仍为 Sentence，后续键入仍进入整句预编辑
+  const auto typed = controller.handleImeKeyDown(17, "t", 0, "com.macromates.TextMate");
+  EXPECT_TRUE(typed.consumed);
+  EXPECT_EQ(typed.action, "UPDATE_PREEDIT");
+  EXPECT_EQ(typed.inputMode, "Sentence");
+  EXPECT_EQ(typed.previewText, "t");
+}

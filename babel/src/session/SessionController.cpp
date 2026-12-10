@@ -1052,10 +1052,12 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
                            : std::clamp(cursorPosition, 0, static_cast<int>(text.size()));
   m_lastCursorPosition = effectiveCursor;
 
+  const auto tStart = std::chrono::steady_clock::now();
   babel::fastpath::PinyinLattice lattice =
       m_fastCorrector ? m_fastCorrector->buildLattice(text, effectiveCursor)
                       : babel::fastpath::PinyinLattice{};
   alignAndApplyManualOverrides(lattice);
+  const auto tAfterLattice = std::chrono::steady_clock::now();
 
   const QString &rollingBuffer = fromIme ? m_imeRollingContext : m_workbenchRollingContext;
   if (m_contextReranker && lattice.currentTokenIndex >= 0 &&
@@ -1078,6 +1080,7 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
       triggerNeuralPrefetch(buildModeContextWindow(lattice, tokensBeforeCursor, activeMode, rollingBuffer));
     }
   }
+  const auto tAfterRerank = std::chrono::steady_clock::now();
 
   if (text != m_lastCandidateText || lattice.currentTokenIndex != m_lastAnchorTokenIndex) {
     m_candidatePageIndex = 0;
@@ -1088,16 +1091,22 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
 
   m_normalizedCandidate.lattice = std::move(lattice);
 
-  // T022：对存在多候选的词格输出开发诊断日志
-  if (m_fastCorrector) {
+  // T022：对存在多候选的词格输出精简开发诊断日志（仅保留前 10 项，避免 90 项全量拼串拖慢热路径）
+  if (m_fastCorrector && spdlog::should_log(spdlog::level::debug)) {
+    constexpr std::size_t kMaxLoggedCandidates = 10;
     for (const auto &cell : m_normalizedCandidate.lattice.cells) {
       if (!cell.isAmbiguous()) {
         continue;
       }
       QStringList parts;
-      for (const auto &candidate : cell.candidates) {
+      const std::size_t limit = std::min(kMaxLoggedCandidates, cell.candidates.size());
+      for (std::size_t i = 0; i < limit; ++i) {
+        const auto &candidate = cell.candidates[i];
         const QString &label = candidate.displayText.isEmpty() ? candidate.surfaceForm : candidate.displayText;
         parts << QStringLiteral("%1:%2").arg(label).arg(candidate.normalizedWeight, 0, 'f', 2);
+      }
+      if (cell.candidates.size() > limit) {
+        parts << QStringLiteral("...(total=%1)").arg(cell.candidates.size());
       }
       spdlog::debug("[Lattice] pos={} token={} candidates=[{}]", cell.tokenIndex,
                     cell.originalToken.toStdString(), parts.join(QStringLiteral(", ")).toStdString());
@@ -1105,6 +1114,17 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
   }
 
   refreshNormalizedAndSlowPath(activeMode);
+  const auto tEnd = std::chrono::steady_clock::now();
+  const auto totalUs = std::chrono::duration_cast<std::chrono::microseconds>(tEnd - tStart).count();
+  if (totalUs > 20000) {
+    const auto buildLatticeUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(tAfterLattice - tStart).count();
+    const auto rerankUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(tAfterRerank - tAfterLattice).count();
+    const auto refreshUiUs = std::chrono::duration_cast<std::chrono::microseconds>(tEnd - tAfterRerank).count();
+    spdlog::warn("[Perf] submitKeystrokesInternal slow: total={}us buildLattice={}us rerank={}us refreshUi={}us",
+                 totalUs, buildLatticeUs, rerankUs, refreshUiUs);
+  }
 }
 
 const babel::fastpath::PinyinLatticeCell *SessionController::anchoredCell() const {

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -54,6 +55,7 @@ class EnglishWordList {
     std::vector<std::size_t> topIndices;
     bool isTerminal = false;
     std::size_t wordIndex = 0;
+    std::size_t minSubtreeWordIndex = std::numeric_limits<std::size_t>::max();
 
     TrieNode() { asciiChildren.fill(-1); }
   };
@@ -70,8 +72,6 @@ class EnglishWordList {
   void buildIndexFromEntries(std::vector<WordEntry> entries);
   int findChild(int nodeIdx, char ch) const;
   int getOrCreateChild(int nodeIdx, char ch);
-  void collectSubtreeWords(int nodeIdx, std::size_t depthBelowPrefix, std::size_t maxOverreach,
-                           std::vector<std::size_t> &outIndices) const;
 
   std::unordered_map<std::string, double> m_weights;
   std::vector<PrefixMatch> m_orderedWords;

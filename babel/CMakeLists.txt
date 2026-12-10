@@ -118,6 +118,8 @@ if (APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Resources/AppIcon.icns"
         COMMAND /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
         COMMAND /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
+        COMMAND /usr/libexec/PlistBuddy -c "Delete :NSAppSleepDisabled" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
+        COMMAND /usr/libexec/PlistBuddy -c "Add :NSAppSleepDisabled bool true" "$<TARGET_BUNDLE_CONTENT_DIR:${APP_NAME}>/Info.plist" || true
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
         COMMAND ${CMAKE_COMMAND} -E create_symlink
             "$<TARGET_FILE:${APP_NAME}>"

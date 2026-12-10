@@ -79,6 +79,7 @@ void UnixDomainSocketServer::stop() {
     std::error_code ec;
     std::filesystem::remove(m_socketPath, ec);
   }
+  m_receiveBuffers.clear();
 }
 
 std::string UnixDomainSocketServer::socketPath() const { return m_socketPath; }
@@ -87,9 +88,9 @@ void UnixDomainSocketServer::handleNewConnection() {
   while (m_server->hasPendingConnections()) {
     QLocalSocket *socket = m_server->nextPendingConnection();
     const qintptr desc = socket ? socket->socketDescriptor() : -1;
-    spdlog::info("[UnixDomainSocketServer] Client connected (fd={}, ptr={}, staleBufferBytes={})", desc,
-                 static_cast<const void *>(socket), m_receiveBuffer.size());
-    m_receiveBuffer.clear();
+    m_receiveBuffers[socket];
+    spdlog::info("[UnixDomainSocketServer] Client connected (fd={}, ptr={}, activeClients={})", desc,
+                 static_cast<const void *>(socket), m_receiveBuffers.size());
     connect(socket, &QLocalSocket::readyRead, this, &UnixDomainSocketServer::handleClientReadyRead);
     connect(socket, &QLocalSocket::disconnected, this, &UnixDomainSocketServer::handleClientDisconnected);
   }
@@ -101,12 +102,13 @@ void UnixDomainSocketServer::handleClientReadyRead() {
     return;
   }
 
+  auto &buffer = m_receiveBuffers[socket];
   const QByteArray incoming = socket->readAll();
-  m_receiveBuffer.insert(m_receiveBuffer.end(), incoming.begin(), incoming.end());
+  buffer.insert(buffer.end(), incoming.begin(), incoming.end());
   spdlog::debug("[UnixDomainSocketServer] Received {} bytes from ptr={} (bufferTotal={})", incoming.size(),
-                static_cast<const void *>(socket), m_receiveBuffer.size());
+                static_cast<const void *>(socket), buffer.size());
 
-  while (auto msgOpt = tryExtractFrame(m_receiveBuffer)) {
+  while (auto msgOpt = tryExtractFrame(buffer)) {
     processMessage(socket, *msgOpt);
   }
 }
@@ -115,17 +117,20 @@ void UnixDomainSocketServer::handleClientDisconnected() {
   auto *socket = qobject_cast<QLocalSocket *>(sender());
   const int errCode = socket ? static_cast<int>(socket->error()) : -1;
   const std::string errStr = socket ? socket->errorString().toStdString() : "unknown";
-  const std::size_t pendingBytes = m_receiveBuffer.size();
-  const std::string preeditBeforeReset =
+  std::size_t pendingBytes = 0;
+  if (auto it = m_receiveBuffers.find(socket); it != m_receiveBuffers.end()) {
+    pendingBytes = it->second.size();
+    m_receiveBuffers.erase(it);
+  }
+  const std::string preeditPreserved =
       m_sessionController ? m_sessionController->composingPreeditText().toStdString() : "";
 
+  // 仅清理该连接独占缓冲，绝不因被动断连或非活跃窗口断开而清空当前活跃预编辑会话
   spdlog::info(
       "[UnixDomainSocketServer] Client disconnected (ptr={}, socketError={} '{}', remainingBufferBytes={}, "
-      "activePreedit='{}')",
-      static_cast<const void *>(socket), errCode, errStr, pendingBytes, preeditBeforeReset);
+      "preservedPreedit='{}', activeClients={})",
+      static_cast<const void *>(socket), errCode, errStr, pendingBytes, preeditPreserved, m_receiveBuffers.size());
 
-  m_receiveBuffer.clear();
-  resetSession();
   if (socket) {
     socket->deleteLater();
   }

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "babel/src/fastpath/FastCorrector.h"
@@ -67,7 +68,7 @@ class UnixDomainSocketServer : public QObject {
   babel::session::SessionController *m_sessionController = nullptr;
   QLocalServer *m_server = nullptr;
   std::string m_socketPath;
-  std::vector<uint8_t> m_receiveBuffer;
+  std::unordered_map<QLocalSocket *, std::vector<uint8_t>> m_receiveBuffers;
 };
 
 }  // namespace babel::ipc
