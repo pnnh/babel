@@ -1,0 +1,48 @@
+babel/CMakeLists.txt
+  h_6465a203f88bd5 121-122
+babel/main.cpp
+  h_6465a203f88bd5 26,193-194
+babel/src/CMakeLists.txt
+  h_6465a203f88bd5 24-28,31-34
+babel/src/fastpath/EnglishWordList.cpp
+  h_6465a203f88bd5 8,65,68,120,238-296,298-300
+babel/src/fastpath/EnglishWordList.h
+  h_6465a203f88bd5 5,58
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 48
+babel/src/ipc/UnixDomainSocketServer.cpp
+  h_6465a203f88bd5 82,91-93,105,107,109,111,120-125,128,131-132
+babel/src/ipc/UnixDomainSocketServer.h
+  h_6465a203f88bd5 8,71
+babel/src/logging/DaemonLogger.cpp
+  h_6465a203f88bd5 81-82
+babel/src/session/MacOsAppNapGuard.h
+  h_6465a203f88bd5 1-26
+babel/src/session/MacOsAppNapGuard_mac.mm
+  h_6465a203f88bd5 1-32
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 1055,1060,1083,1094-1096,1102-1104,1108-1110,1117-1127
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 6-9,18-26,126,131,134-136,183-186,196,233,241-248,253-254,261,282,286,289-291,312,314-319,332-334,378-381,391,396-398,409-411
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 30-31,59-60,184,187,211-214,224-227,237-238,240-241,249,260-261,263-264
+macos/BabelInputMethod/Logger.swift
+  h_6465a203f88bd5 1,5-65,83-87
+tests/fastpath/EnglishWordListTest.cpp
+  h_6465a203f88bd5 188-220
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 9,13,19,33-42,560-665
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 1735-1761
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "befef7aa2a1ad67ec0d71172c0cf6daf62dbb85e",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
