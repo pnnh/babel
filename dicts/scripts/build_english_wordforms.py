@@ -12,7 +12,7 @@
 - babel/content/dictionaries/NOTICE-english-wordfreq.txt（开源许可与数据致谢）
 
 运行方式（无需污染项目环境）：
-  uv run --with wordfreq --with lemminflect --with english-words python3 dicts/scripts/build_english_wordforms.py
+  uv run --with wordfreq --with lemminflect python3 dicts/scripts/build_english_wordforms.py
 """
 
 from __future__ import annotations
@@ -21,20 +21,47 @@ import math
 from pathlib import Path
 import re
 
-from english_words import get_english_words_set
-from lemminflect import getAllLemmas
+from lemminflect import getAllInflections, getAllLemmas
 from wordfreq import iter_wordlist, zipf_frequency
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COCA_PATH = REPO_ROOT / "dicts/COCA60000.txt"
+PINYIN_8105_PATH = REPO_ROOT / "babel/content/dictionaries/8105.dict.yaml"
 OUT_WORDS_PATH = REPO_ROOT / "babel/content/dictionaries/common-english-words.txt"
 OUT_NOTICE_PATH = REPO_ROOT / "babel/content/dictionaries/NOTICE-english-wordfreq.txt"
 
 TARGET_MAX_WORDS = 115_000
 MIN_REQUIRED_WORDS = 100_000
 MAX_REQUIRED_WORDS = 120_000
+MAX_PINYIN_SYLLABLE_OVERLAP = 80
 VALID_WORD_RE = re.compile(r"^[a-z]+$")
+TRIPLE_REPEAT_RE = re.compile(r"(.)\1\1")
 ALLOWED_SINGLE_CHARS = frozenset({"a", "i"})
+
+# 剔除 COCA60000 中残留的纯汉语拼音/外来音译/拟声短串，避免抢占全拼/国罗第一候选
+EXCLUDED_NON_ENGLISH_TOKENS: frozenset[str] = frozenset({
+    "hao", "tian", "guan", "sheng", "ling", "wen", "fen", "lei", "ka", "po", "sen", "sou", "ya", "ye",
+    "xian", "xiang", "yas", "fei", "chang", "zzzz", "aik", "ni", "wo", "de", "ma", "hong", "kong",
+})
+
+PRODUCTIVE_PREFIXES: tuple[str, ...] = (
+    "un", "re", "non", "pre", "post", "dis", "mis", "sub", "super", "over", "under", "out",
+    "inter", "intra", "multi", "auto", "anti", "co", "micro", "macro", "semi", "mega", "mini",
+    "self", "de", "ex", "hyper", "ultra", "trans", "counter", "cross", "bi", "tri", "mono",
+    "poly", "tele", "cyber", "bio", "eco", "geo", "neo", "pseudo", "quasi", "retro", "mid",
+    "up", "down", "back", "fore",
+)
+
+PRODUCTIVE_SUFFIXES: tuple[str, ...] = (
+    "s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "ness", "ment", "ments",
+    "able", "ible", "ably", "ibly", "ful", "less", "ity", "ities", "ize", "izes", "ized",
+    "izing", "ise", "ises", "ised", "ising", "ation", "ations", "ition", "itions", "tion",
+    "tions", "sion", "sions", "al", "ally", "ic", "ical", "ically", "ive", "ively", "iveness",
+    "ous", "ously", "ousness", "ist", "ists", "ism", "isms", "ship", "ships", "hood",
+    "ward", "wards", "wise", "like", "ish", "y", "ier", "iest", "ily", "iness", "dom", "ry",
+    "ery", "ary", "ory", "ee", "ees", "or", "ors", "ant", "ants", "ent", "ents", "ance",
+    "ence", "age", "ages",
+)
 
 # 现代开发、系统编程、AI、Web 与职场日常高频词与缩写（保底赋予高频 Zipf >= 4.35）
 TECH_AND_WORKPLACE_WORDS: tuple[str, ...] = (
@@ -99,6 +126,10 @@ def is_clean_wordform(w: str) -> bool:
         return False
     if len(w) > 36:
         return False
+    if TRIPLE_REPEAT_RE.search(w):
+        return False
+    if w in EXCLUDED_NON_ENGLISH_TOKENS:
+        return False
     return True
 
 
@@ -110,7 +141,8 @@ def zipf_to_weight(zipf: float) -> int:
 def main() -> None:
     word_weights: dict[str, int] = {}
 
-    # 预先构建英语权威词元集合，用于过滤 wordfreq 'large' 中的短串非英语噪声（如 aik/zhe/zha）
+    # 预先基于清洗后的 COCA60000 + TECH_AND_WORKPLACE_WORDS 构建现代英语词元与全量屈折屈表，
+    # 彻底剔除过宽词典或专名音译带来的汉语拼音音节与非英语噪声
     coca_words: list[str] = []
     seen_coca: set[str] = set()
     if COCA_PATH.exists():
@@ -120,19 +152,42 @@ def main() -> None:
                 seen_coca.add(w)
                 coca_words.append(w)
 
-    ew_words = get_english_words_set(["web2"], lower=True)
-    known_english_lemmas = seen_coca | ew_words | set(TECH_AND_WORKPLACE_WORDS)
+    known_lemmas = seen_coca | set(TECH_AND_WORKPLACE_WORDS)
+    known_forms = set(known_lemmas)
+    for lemma in known_lemmas:
+        for forms in getAllInflections(lemma).values():
+            for form in forms:
+                fl = form.lower()
+                if is_clean_wordform(fl):
+                    known_forms.add(fl)
 
-    def is_verified_english(w: str) -> bool:
-        if w in known_english_lemmas:
+    def is_productive_english(w: str) -> bool:
+        if w in known_forms:
             return True
         for vals in getAllLemmas(w).values():
-            for lemma in vals:
-                if lemma.lower() in known_english_lemmas:
+            if any(l.lower() in known_lemmas for l in vals):
+                return True
+        for pre in PRODUCTIVE_PREFIXES:
+            if w.startswith(pre) and len(w) - len(pre) >= 3:
+                if w[len(pre):] in known_forms:
+                    return True
+        if len(w) >= 5:
+            for suf in PRODUCTIVE_SUFFIXES:
+                if w.endswith(suf) and len(w) - len(suf) >= 3:
+                    stem = w[:-len(suf)]
+                    if stem in known_forms or (stem + "e") in known_lemmas:
+                        return True
+                    if stem.endswith("i") and (stem[:-1] + "y") in known_lemmas:
+                        return True
+                    if len(stem) >= 4 and stem[-1] == stem[-2] and stem[:-1] in known_lemmas:
+                        return True
+        if len(w) >= 6:
+            for split_idx in range(3, len(w) - 2):
+                if w[:split_idx] in known_lemmas and w[split_idx:] in known_forms:
                     return True
         return False
 
-    # 1. 从 wordfreq 'large' 词表读取真实英语表层词形及其 Zipf 词频，并按词长过滤噪声
+    # 1. 从 wordfreq 'large' 读取真实表层词形及 Zipf 词频，全词长统一执行现代英语构词校验
     candidates: list[tuple[str, float]] = []
     for raw in iter_wordlist("en", wordlist="large"):
         w = raw.strip().lower()
@@ -141,14 +196,12 @@ def main() -> None:
         z = float(zipf_frequency(w, "en"))
         if z <= 0.0:
             continue
-        if len(w) <= 3 and not is_verified_english(w):
-            continue
-        if len(w) == 4 and not (is_verified_english(w) or z >= 2.8):
+        if not is_productive_english(w):
             continue
         candidates.append((w, z))
 
     candidates.sort(key=lambda item: (-item[1], item[0]))
-    for w, z in candidates[:108_000]:
+    for w, z in candidates[:TARGET_MAX_WORDS]:
         word_weights[w] = zipf_to_weight(z)
 
     # 2. 合并精选现代 IT / 职场高频词与缩写（保底 zipf >= 4.35 -> weight >= 224）
@@ -213,6 +266,29 @@ def main() -> None:
     )
     missing = [w for w in must_have if w not in word_set]
     assert not missing, f"Missing critical words: {missing}"
+
+    forbidden = (
+        "xian", "xiang", "yas", "fei", "chang", "zzzz",
+        "aik", "ni", "wo", "de", "ma", "hong", "kong", "hao",
+    )
+    leaked = [w for w in forbidden if w in word_set]
+    assert not leaked, f"Leaked non-English/Pinyin tokens: {leaked}"
+
+    if PINYIN_8105_PATH.exists():
+        py_syllables: set[str] = set()
+        for line in PINYIN_8105_PATH.read_text(encoding="utf-8").splitlines():
+            if "\t" in line and not line.startswith("#"):
+                parts = line.split("\t")
+                if len(parts) >= 2:
+                    syl = parts[1].strip().lower()
+                    if syl.isalpha():
+                        py_syllables.add(syl)
+        py_overlap = sorted(w for w in py_syllables if w in word_set)
+        assert len(py_overlap) <= MAX_PINYIN_SYLLABLE_OVERLAP, (
+            f"Too many Pinyin syllable collisions ({len(py_overlap)}): {py_overlap}"
+        )
+        print(f"Pinyin syllable overlap: {len(py_overlap)} / {len(py_syllables)}")
+
     file_size = OUT_WORDS_PATH.stat().st_size
     assert file_size < 2_200_000, f"Output file too large: {file_size}"
 

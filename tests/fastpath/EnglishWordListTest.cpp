@@ -177,5 +177,11 @@ TEST(EnglishWordListTest, BundledWordformDictionaryCoversInflectionsAndTechTerms
   const auto implHits = list.queryByPrefix("implementi", 9);
   EXPECT_TRUE(std::any_of(implHits.begin(), implHits.end(),
                           [](const auto &m) { return m.word == "implementing"; }));
+
+  // 非英语噪声、专名音译与非英文拼音短串严禁污染英文词表
+  for (const char *noise : {"xian", "xiang", "yas", "fei", "chang", "zzzz",
+                            "aik",  "ni",    "wo",  "de",  "ma",    "hong", "kong", "hao"}) {
+    EXPECT_FALSE(list.contains(noise)) << "Unexpected non-English token leaked: " << noise;
+  }
 }
 

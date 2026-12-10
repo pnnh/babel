@@ -28,8 +28,8 @@ class DictionaryPaths {
   /// （`conventionalDictionaryDirectory() / "static-bigrams.tsv"`）。
   static std::filesystem::path conventionalStaticBigramsFilePath();
 
-  /// 025-english-wordform-dict-upgrade：当前随包分发的精简白霜+国罗音形+11.5万英文表层词形词库版本标识。
-  static constexpr const char *kBundledDictionaryVersion = "rime-frost-1.0.6-gwoyeu-aux-100k-en-120k";
+  /// 025/026：当前随包分发的精简白霜+国罗音形+干净英文表层词形词库版本标识。
+  static constexpr const char *kBundledDictionaryVersion = "rime-frost-1.0.6-gwoyeu-aux-100k-en-110k-clean";
 
   /// 017-rime-frost-dictionary-upgrade：全量拼音词库 SQLite 索引路径
   /// （`QStandardPaths::AppDataLocation / "dictionary.sqlite3"`）。
