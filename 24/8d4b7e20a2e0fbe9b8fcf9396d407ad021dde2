@@ -1,0 +1,14 @@
+docs/reference/Gwoyeu_Romatzyh_Complete_Reference.html
+  h_6465a203f88bd5 1-483
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "248d4b7e20a2e0fbe9b8fcf9396d407ad021dde2",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
