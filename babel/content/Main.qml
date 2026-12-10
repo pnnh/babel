@@ -36,6 +36,14 @@ QtObject {
                     workbenchInput.forceActiveFocus()
                 }
             }
+            function onWorkbenchInputClearRequested() {
+                workbenchInput.updatingFromController = true
+                workbenchInput.clear()
+                workbenchInput.updatingFromController = false
+                if (!SessionController.settingsVisible) {
+                    workbenchInput.forceActiveFocus()
+                }
+            }
         }
 
         // 主视图与独立设置页在同窗口内互斥切换，保留输入框草稿与状态
@@ -47,12 +55,13 @@ QtObject {
 
         Row {
             anchors.fill: parent
-            spacing: SessionController.teachingTipVisible ? 12 : 0
+            spacing: (SessionController.workbenchInputMode === "Sentence" && SessionController.teachingTipVisible) ? 12 : 0
 
             // 左侧：混合输入测试台（教学提示未展开时占据全宽，展开时与右侧教学面板平分/按比例布局）
             Rectangle {
                 id: workbenchPane
-                width: SessionController.teachingTipVisible ? (parent.width - 12) * 0.58 : parent.width
+                width: (SessionController.workbenchInputMode === "Sentence" && SessionController.teachingTipVisible)
+                           ? (parent.width - 12) * 0.58 : parent.width
                 height: parent.height
                 color: "#26282e"
                 border.color: "#3c3f46"
@@ -76,11 +85,54 @@ QtObject {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Enter 交英文 · Alt+Enter 交中文 · Alt+/ 教学 · 1–5/Tab 选词"
+                            text: {
+                                if (SessionController.workbenchInputMode === "DirectEnglish") {
+                                    return "纯英文直通 · Alt+\\ 切换模式"
+                                }
+                                if (SessionController.workbenchInputMode === "Word") {
+                                    return "字词模式 · 1–5/Tab 选词即提交 · Alt+\\ 切换"
+                                }
+                                return "Enter 交英文 · Alt+Enter 交中文 · Alt+/ 教学 · Alt+\\ 切换"
+                            }
                             color: "#8e94a0"
                             font.pixelSize: 11
                             elide: Text.ElideRight
-                            width: Math.max(40, parent.width - 196)
+                            width: Math.max(40, parent.width - 348)
+                        }
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Repeater {
+                                model: [
+                                    { key: "DirectEnglish", label: "纯英文", activeColor: "#4b5563" },
+                                    { key: "Word", label: "字词", activeColor: "#1f6f43" },
+                                    { key: "Sentence", label: "整句", activeColor: "#2563eb" }
+                                ]
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool isCurrent: SessionController.workbenchInputMode === modelData.key
+                                    width: 50
+                                    height: 26
+                                    radius: 6
+                                    color: isCurrent ? modelData.activeColor : "#2f333c"
+                                    border.color: isCurrent ? "#93c5fd" : "#454a56"
+                                    border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: isCurrent ? "#ffffff" : "#b0b7c3"
+                                        font.pixelSize: 11
+                                        font.bold: isCurrent
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            SessionController.workbenchInputMode = modelData.key
+                                            workbenchInput.forceActiveFocus()
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Rectangle {
                             id: settingsGearButton
@@ -120,7 +172,11 @@ QtObject {
                             anchors.top: parent.top
                             anchors.margins: 10
                             visible: workbenchInput.text.length === 0
-                            text: "试试输入：I today bu za xiang chi fan（1–5 选词，-/= 翻页，Enter 确认）"
+                            text: SessionController.workbenchInputMode === "DirectEnglish"
+                                  ? "当前为【纯英文直通模式】：不弹候选、不做转写（按 Alt+\\ 切换回字词或整句）"
+                                  : (SessionController.workbenchInputMode === "Word"
+                                     ? "当前为【字词模式（默认）】：输入拼音或英文，按 1–5/Tab 选词即提交（按 Alt+\\ 切换整句）"
+                                     : "试试输入：I today bu za xiang chi fan（1–5 选词，-/= 翻页，Enter 确认）")
                             color: "#666b75"
                             font.pixelSize: 13
                         }
@@ -184,8 +240,30 @@ QtObject {
                                     event.accepted = true
                                     return
                                 }
+                                const hasCtrlOrMeta = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
+                                const isAltBackslash = ((event.modifiers & Qt.AltModifier) !== 0)
+                                                       && !hasCtrlOrMeta
+                                                       && ((event.modifiers & Qt.ShiftModifier) === 0)
+                                                       && (event.key === Qt.Key_Backslash || event.text === "\\"
+                                                           || event.text === "«" || event.text === "»")
+                                if (isAltBackslash) {
+                                    event.accepted = true
+                                    SessionController.cycleWorkbenchInputMode()
+                                    return
+                                }
+                                if (SessionController.workbenchInputMode === "DirectEnglish") {
+                                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        event.accepted = true
+                                        SessionController.confirmWorkbench(false)
+                                        updatingFromController = true
+                                        clear()
+                                        updatingFromController = false
+                                        forceActiveFocus()
+                                    }
+                                    return
+                                }
                                 const isAltSlash = ((event.modifiers & Qt.AltModifier) !== 0)
-                                                   && ((event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0)
+                                                   && !hasCtrlOrMeta
                                                    && (event.key === Qt.Key_Slash || event.text === "/" || event.text === "÷")
                                 if (isAltSlash) {
                                     event.accepted = true
@@ -232,9 +310,29 @@ QtObject {
                         }
                     }
 
-                    // 常驻当前词 1–9 手动纠偏候选栏（带左右三角翻页指示，空态显示占位提示）
+                    // 纯英文模式状态提示条
                     Rectangle {
                         width: parent.width
+                        height: 36
+                        visible: SessionController.workbenchInputMode === "DirectEnglish"
+                        color: "#1f232b"
+                        border.color: "#4b5563"
+                        border.width: 1
+                        radius: 6
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            text: "纯英文直通模式已启用：工作台不做候选提示与 AI 改写，按 Alt+\\ 或点击顶部按钮切换。"
+                            color: "#9ca3af"
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    // 常驻当前词 1–5 手动纠偏候选栏（纯英文模式下隐藏）
+                    Rectangle {
+                        width: parent.width
+                        visible: SessionController.workbenchInputMode !== "DirectEnglish"
                         color: "#1f232b"
                         border.color: SessionController.currentCandidates.length > 0
                                       ? "#4a90e2"
@@ -410,9 +508,10 @@ QtObject {
                         }
                     }
 
-                    // 慢流标准英文主输出预览 + 中文核对提示 + 🎓 按需教学开关
+                    // 慢流标准英文主输出预览 + 中文核对提示 + 🎓 按需教学开关（仅整句模式显示）
                     Column {
                         width: parent.width
+                        visible: SessionController.workbenchInputMode === "Sentence"
                         spacing: 4
                         Row {
                             width: parent.width
@@ -598,10 +697,10 @@ QtObject {
                 }
             }
 
-            // 右侧：按需教学提示面板（默认隐藏，点击 🎓 或按 Alt+/ 后展开）
+            // 右侧：按需教学提示面板（默认隐藏，仅整句模式点击 🎓 或按 Alt+/ 后展开）
             Rectangle {
                 id: teachingPane
-                visible: SessionController.teachingTipVisible
+                visible: SessionController.workbenchInputMode === "Sentence" && SessionController.teachingTipVisible
                 width: visible ? (parent.width - 12) * 0.42 : 0
                 height: parent.height
                 color: "#26282e"

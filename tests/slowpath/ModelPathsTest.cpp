@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 using babel::slowpath::ModelPaths;
 
@@ -103,13 +104,41 @@ TEST_F(ModelPathsTest, ResolveModelFilePathExpandsTilde) {
 TEST_F(ModelPathsTest, ConventionalRerankerModelFilePathHasExpectedFilename) {
   QCoreApplication::setApplicationName(QStringLiteral("Babel"));
   const auto path = ModelPaths::conventionalRerankerModelFilePath();
-  EXPECT_EQ(path.filename().string(), "qwen2.5-0.5b-instruct-q4_k_m.gguf");
+  EXPECT_EQ(path.filename().string(), "qwen2.5-1.5b-instruct-q4_k_m.gguf");
   EXPECT_EQ(path.parent_path(), ModelPaths::conventionalModelDirectory());
+}
+
+TEST_F(ModelPathsTest, ResolveRerankerModelFilePathPrioritizes1_5BAndFallsBackTo0_5B) {
+  QCoreApplication::setApplicationName(QStringLiteral("BabelRerankerFallbackTest"));
+  const auto dir = ModelPaths::conventionalModelDirectory();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir, ec);
+
+  const auto p15 = dir / ModelPaths::kRerankerModelFileName;
+  const auto p05 = dir / ModelPaths::kLegacyRerankerModelFileName;
+
+  // 仅存在 0.5B 时向下兼容回退到 0.5B
+  {
+    std::ofstream ofs(p05, std::ios::binary);
+    ofs << "GGUF";
+  }
+  EXPECT_EQ(ModelPaths::resolveRerankerModelFilePath(), p05);
+
+  // 同时存在 1.5B 与 0.5B 时优先选择 1.5B
+  {
+    std::ofstream ofs(p15, std::ios::binary);
+    ofs << "GGUF";
+  }
+  EXPECT_EQ(ModelPaths::resolveRerankerModelFilePath(), p15);
+
+  std::filesystem::remove_all(dir, ec);
 }
 
 TEST_F(ModelPathsTest, ResolveRerankerModelFilePathPrioritizesEnvAndExpandsTilde) {
   QCoreApplication::setApplicationName(QStringLiteral("Babel"));
-  EXPECT_EQ(ModelPaths::resolveRerankerModelFilePath(), ModelPaths::conventionalRerankerModelFilePath());
+  const auto resolvedDefault = ModelPaths::resolveRerankerModelFilePath();
+  EXPECT_FALSE(resolvedDefault.empty());
 
   const std::string customPath = "~/custom-reranker.gguf";
 #if defined(_WIN32)

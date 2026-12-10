@@ -40,7 +40,11 @@ class UnixDomainSocketServer : public QObject {
   std::string socketPath() const;
 
   /// 处理按键事件并更新内部拼音组合状态机（委托给 SessionController）
-  KeyDownResponsePayload handleKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
+  KeyDownResponsePayload handleKeyDown(int keyCode, const std::string &characters, int modifiers = 0,
+                                       const std::string &clientAppId = "default");
+
+  /// 同步或切换指定宿主应用的输入模式并返回最新快照（026）
+  KeyDownResponsePayload syncMode(const std::string &clientAppId, const std::string &requestedMode = "");
 
   /// 无状态导出当前整句混合缓冲预览与候选快照（供慢流异步刷新轮询）
   KeyDownResponsePayload pollPreview() const;

@@ -18,6 +18,8 @@ void finalizeCharacterFallback(ImeKeyEvent &event) {
     event.key = ImeKey::Minus;
   } else if (event.characters == "=") {
     event.key = ImeKey::Equal;
+  } else if (event.characters == "\\") {
+    event.key = ImeKey::Backslash;
   } else if (isPrintableAsciiOrUtf8(event.characters)) {
     event.key = ImeKey::Printable;
   }
@@ -83,6 +85,9 @@ ImeKeyEvent translateMacOsKeyEvent(int keyCode, const std::string &characters, i
       return event;
     case 44:
       event.key = ImeKey::Slash;
+      return event;
+    case 42:
+      event.key = ImeKey::Backslash;
       return event;
     default:
       break;
@@ -152,6 +157,9 @@ ImeKeyEvent translateWindowsKeyEvent(unsigned int virtualKey, const std::string 
     case 0xBFu:  // VK_OEM_2 ('/')
       event.key = ImeKey::Slash;
       return event;
+    case 0xDCu:  // VK_OEM_5 ('\\')
+      event.key = ImeKey::Backslash;
+      return event;
     default:
       break;
   }
@@ -219,6 +227,9 @@ ImeKeyEvent translateLinuxKeyEvent(unsigned int keysym, const std::string &chara
       return event;
     case 0x002Fu:  // XK_slash
       event.key = ImeKey::Slash;
+      return event;
+    case 0x005Cu:  // XK_backslash
+      event.key = ImeKey::Backslash;
       return event;
     default:
       break;

@@ -116,7 +116,16 @@ std::filesystem::path ModelPaths::resolveRerankerModelFilePath() {
   if (envPath && envPath[0] != '\0') {
     return expandTilde(envPath);
   }
-  return conventionalRerankerModelFilePath();
+  const auto primaryPath = conventionalRerankerModelFilePath();
+  std::error_code ec;
+  if (std::filesystem::exists(primaryPath, ec) && !ec) {
+    return primaryPath;
+  }
+  const auto legacyPath = conventionalModelDirectory() / kLegacyRerankerModelFileName;
+  if (std::filesystem::exists(legacyPath, ec) && !ec) {
+    return legacyPath;
+  }
+  return primaryPath;
 }
 
 }  // namespace babel::slowpath

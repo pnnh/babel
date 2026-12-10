@@ -23,6 +23,12 @@ public final class CandidatePanel {
     private let teachingHeaderLabel: NSTextField
     private let teachingBodyLabel: NSTextField
 
+    // 模式切换轻量非激活胶囊 HUD（0.8s 自动隐藏）
+    private let hudPanel: NSPanel
+    private let hudEffectView: NSVisualEffectView
+    private let hudLabel: NSTextField
+    private var hudDismissTimer: Timer?
+
     private init() {
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 160, height: 34),
@@ -164,6 +170,43 @@ public final class CandidatePanel {
 
         panel.contentView = effectView
 
+        hudPanel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 140, height: 28),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        hudPanel.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 2)
+        hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hudPanel.isOpaque = false
+        hudPanel.backgroundColor = .clear
+        hudPanel.hasShadow = true
+        hudPanel.hidesOnDeactivate = false
+        hudPanel.isFloatingPanel = true
+
+        hudEffectView = NSVisualEffectView(frame: .zero)
+        hudEffectView.material = .hudWindow
+        hudEffectView.blendingMode = .behindWindow
+        hudEffectView.state = .active
+        hudEffectView.wantsLayer = true
+        hudEffectView.layer?.cornerRadius = 8
+        hudEffectView.layer?.masksToBounds = true
+        hudEffectView.translatesAutoresizingMaskIntoConstraints = false
+
+        hudLabel = NSTextField(labelWithString: "")
+        hudLabel.translatesAutoresizingMaskIntoConstraints = false
+        hudLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        hudLabel.textColor = NSColor.labelColor
+
+        hudEffectView.addSubview(hudLabel)
+        NSLayoutConstraint.activate([
+            hudLabel.leadingAnchor.constraint(equalTo: hudEffectView.leadingAnchor, constant: 10),
+            hudLabel.trailingAnchor.constraint(equalTo: hudEffectView.trailingAnchor, constant: -10),
+            hudLabel.topAnchor.constraint(equalTo: hudEffectView.topAnchor, constant: 5),
+            hudLabel.bottomAnchor.constraint(equalTo: hudEffectView.bottomAnchor, constant: -5),
+        ])
+        hudPanel.contentView = hudEffectView
+
         teachingCapButton.target = self
         teachingCapButton.action = #selector(handleTeachingCapClicked(_:))
     }
@@ -172,8 +215,9 @@ public final class CandidatePanel {
         onTeachingCapClicked?()
     }
 
-    /// 刷新 T 字双层面板（上栏英文主输出/中文核对/🎓，下左竖排 1–5 候选，下右按需教学提示）并锚定到光标屏幕坐标
+    /// 刷新 T 字双层面板（Word 模式自动收拢为紧凑竖排 1–5 候选；Sentence 模式展示上栏英文主输出/中文核对/🎓与右栏教学）并锚定到光标屏幕坐标
     public func update(
+        inputMode: String = "Sentence",
         previewText: String,
         previewState: String,
         learningTip: String,
@@ -186,10 +230,11 @@ public final class CandidatePanel {
         teachingVisible: Bool = false,
         cursorRect: NSRect
     ) {
-        let hasPreview = !previewText.isEmpty
+        let isWordMode = (inputMode == "Word")
+        let hasPreview = !isWordMode && !previewText.isEmpty
         let hasCandidates = !candidates.isEmpty
         let hasHint = !hasCandidates && !candidateHint.isEmpty
-        let showTeachingColumn = hasPreview && teachingVisible
+        let showTeachingColumn = !isWordMode && hasPreview && teachingVisible
         guard hasPreview || hasCandidates || hasHint || showTeachingColumn else {
             hide()
             return
@@ -341,6 +386,51 @@ public final class CandidatePanel {
         guard panel.isVisible else { return }
         panel.orderOut(nil)
         BabelLogger.ui.debug("CandidatePanel hidden")
+    }
+
+    /// 弹出 0.8s 自动消失的轻量模式切换 HUD（不抢焦点）
+    public func showModeHud(mode: String, cursorRect: NSRect) {
+        hudDismissTimer?.invalidate()
+        hudDismissTimer = nil
+
+        let display: String
+        let accent: NSColor
+        switch mode {
+        case "DirectEnglish":
+            display = "En · 纯英文（⌥\\ 切换）"
+            accent = NSColor.secondaryLabelColor
+        case "Sentence":
+            display = "整句 · AI 英文（⌥\\ 切换）"
+            accent = NSColor.systemBlue
+        default:
+            display = "字词 · 默认混输（⌥\\ 切换）"
+            accent = NSColor.systemGreen
+        }
+        hudLabel.stringValue = display
+        hudLabel.textColor = accent
+
+        hudEffectView.layoutSubtreeIfNeeded()
+        let rawSize = hudEffectView.fittingSize
+        let hudSize = NSSize(width: ceil(max(rawSize.width, 110)), height: ceil(max(rawSize.height, 26)))
+
+        let anchorRect: NSRect
+        if cursorRect == .zero || (cursorRect.origin == .zero && cursorRect.size == .zero) {
+            let mouse = NSEvent.mouseLocation
+            anchorRect = NSRect(x: mouse.x, y: mouse.y, width: 1, height: 18)
+        } else {
+            anchorRect = cursorRect
+        }
+
+        let targetOrigin = computeOrigin(for: hudSize, anchorRect: anchorRect)
+        hudPanel.setFrame(NSRect(origin: targetOrigin, size: hudSize), display: true)
+        hudPanel.orderFrontRegardless()
+
+        hudDismissTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.hudPanel.orderOut(nil)
+                self?.hudDismissTimer = nil
+            }
+        }
     }
 
     private func makeCandidateItemView(index: Int, word: String, isHighlighted: Bool) -> NSView {

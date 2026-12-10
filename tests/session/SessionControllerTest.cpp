@@ -411,6 +411,7 @@ TEST(SessionControllerTest, WorkbenchMainWindowVisibilityAndActivationRequestWor
 
 TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInWorkbenchState) {
   SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today", "todays"})));
   controller.setMainWindowVisible(true);
@@ -451,6 +452,7 @@ TEST(SessionControllerTest, SubmitKeystrokesAndSelectCandidateWorkInWorkbenchSta
 
 TEST(SessionControllerTest, NonDestructiveOverrideAlignsHeadTailAndClearsEditedWord) {
   SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
   std::vector<babel::fastpath::DictionaryEntry> entries = babel::fastpath::builtinSeedDictionary();
   entries.push_back({0, "在", "zai", "z", 500.0});
   entries.push_back({0, "杂", "za", "z", 200.0});
@@ -580,6 +582,7 @@ TEST(SessionControllerTest, ZeroHitAlphabeticShowsNeutralHintPreventsSelectionAn
 
 TEST(SessionControllerTest, ConfirmWorkbenchWritesClipboardHistoryAndClearsWithoutPaste) {
   SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today"})));
   controller.setMainWindowVisible(true);
@@ -634,6 +637,7 @@ TEST(SessionControllerTest, ContextRerankingLearnsPersistsAcrossRestartAndClears
     auto reranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(store);
 
     SessionController controller;
+    controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
     controller.setSharedFastCorrector(makeCorrector());
     controller.setUserLexiconStore(store);
     controller.setContextReranker(reranker);
@@ -673,6 +677,8 @@ TEST(SessionControllerTest, ContextRerankingLearnsPersistsAcrossRestartAndClears
     auto reranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(store);
 
     SessionController controller;
+    controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+    controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
     controller.setSharedFastCorrector(makeCorrector());
     controller.setUserLexiconStore(store);
     controller.setContextReranker(reranker);
@@ -785,6 +791,7 @@ TEST(SessionControllerTest, NeuralRerankerZeroJitterPrefetchToggleFallbackAndImk
         false, std::chrono::milliseconds(0),
         std::unordered_map<std::string, std::unordered_map<std::string, double>>{});
     SessionController controller;
+    controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
     controller.setSharedFastCorrector(makeCorrector());
     controller.setUserLexiconStore(store);
     controller.setNeuralContextPredictor(unavailablePredictor);
@@ -808,6 +815,8 @@ TEST(SessionControllerTest, NeuralRerankerZeroJitterPrefetchToggleFallbackAndImk
         });
 
     SessionController controller;
+    controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+    controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
     controller.setSharedFastCorrector(makeCorrector());
     controller.setUserLexiconStore(store);
     controller.setNeuralContextPredictor(slowPredictor);
@@ -970,6 +979,7 @@ TEST(SessionControllerTest, WorkbenchSpaceAndPunctuationNeverAutoResolveAuxOrAcr
 TEST(SessionControllerTest, ImeTabSelectsFirstCandidateAcrossSchemesAndRespectsBoundaryGuards) {
   ensureCoreApplication();
   SessionController controller;
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
 
   std::vector<babel::fastpath::DictionaryEntry> pinyinEntries = {
       {1, "今天", "jintian", "jt", 4000.0, "jin tian"},
@@ -1116,6 +1126,7 @@ TEST(SessionControllerTest, SlowPathStaleStateTracksLatestPreviewAndSkipsCursorO
   }
 
   SessionController controller;
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       std::vector<babel::fastpath::DictionaryEntry>{
           {1, "也", "ye", "y", 5000.0, "ye"},
@@ -1156,6 +1167,7 @@ TEST(SessionControllerTest, SlowPathStaleStateTracksLatestPreviewAndSkipsCursorO
 TEST(SessionControllerTest, ImeCursorNavigationInsertionDeletionAndMiddleCommit) {
   ensureCoreApplication();
   SessionController controller;
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       std::vector<babel::fastpath::DictionaryEntry>{
           {1, "没有", "meiyou", "my", 5000.0, "mei you"},
@@ -1234,6 +1246,7 @@ TEST(SessionControllerTest, ImeCursorNavigationInsertionDeletionAndMiddleCommit)
 TEST(SessionControllerTest, CrossPlatformKeyTranslationWordJumpHomeEndForwardDeleteAndGuards) {
   ensureCoreApplication();
   SessionController controller;
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
       std::vector<babel::fastpath::DictionaryEntry>{
           {1, "我", "wo", "w", 5000.0, "wo"},
@@ -1334,6 +1347,8 @@ TEST(SessionControllerTest, EnglishPrimaryEnterAndAltEnterCommitWithFallbackAndS
   {
     std::vector<std::string> log;
     SessionController controller;
+    controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+    controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
     controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
         std::vector<babel::fastpath::DictionaryEntry>{
             {1, "我", "wo", "w", 5000.0, "wo"},
@@ -1364,6 +1379,8 @@ TEST(SessionControllerTest, EnglishPrimaryEnterAndAltEnterCommitWithFallbackAndS
 
   std::vector<std::string> log;
   SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
   controller.setLlmEngine(engine);
   controller.enableSlowPathTriggering(0);
@@ -1415,6 +1432,7 @@ TEST(SessionControllerTest, EnglishPrimaryEnterAndAltEnterCommitWithFallbackAndS
   auto lowEngine = std::make_shared<babel::slowpath::LlmEngine>(lowPath);
   if (lowEngine->modelAvailable()) {
     SessionController lowController;
+    lowController.setWorkbenchInputMode(QStringLiteral("Sentence"));
     lowController.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
     lowController.setLlmEngine(lowEngine);
     lowController.enableSlowPathTriggering(0);
@@ -1467,6 +1485,8 @@ TEST(SessionControllerTest, TeachingTipStateMachineCachingCancellationAndLowTier
   EXPECT_TRUE(babel::session::hasImeModifier(linuxAltSlash.modifiers, ImeModifier::Alt));
 
   SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+  controller.setImeInputModeForApp("default", babel::session::InputMode::Sentence);
   controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>());
   // 2) 未就绪（canShowTeachingTip == false）时 toggleTeachingTip() 必须为 no-op
   EXPECT_FALSE(controller.canShowTeachingTip());
@@ -1542,4 +1562,173 @@ TEST(SessionControllerTest, TeachingTipStateMachineCachingCancellationAndLowTier
   const auto slashInsert = controller.handleImeKeyDown(44, "/", 0);
   EXPECT_TRUE(slashInsert.consumed);
   EXPECT_EQ(slashInsert.markedText, "a/");
+}
+
+TEST(SessionControllerTest, InputModesDefaultCyclingCrossPlatformAltBackslashAndIsolation) {
+  ensureCoreApplication();
+  using babel::session::ImeKey;
+  using babel::session::ImeModifier;
+  using babel::session::InputMode;
+
+  // 1) 三平台 Alt+\ 映射一致性校验
+  const auto macToggle = babel::session::translateMacOsKeyEvent(42, "«", 1 << 19);
+  const auto winToggle = babel::session::translateWindowsKeyEvent(0xDCu, "\\", 0x01u);
+  const auto linToggle = babel::session::translateLinuxKeyEvent(0x005Cu, "\\", 1u << 3);
+  for (const auto &ev : {macToggle, winToggle, linToggle}) {
+    EXPECT_EQ(ev.key, ImeKey::Backslash);
+    EXPECT_TRUE(babel::session::hasImeModifier(ev.modifiers, ImeModifier::Alt));
+  }
+
+  SessionController controller;
+  // 2) 默认模式均为 Word，且按 纯英文 -> 字词 -> 整句 -> 纯英文 顺序严格循环
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("Word"));
+  EXPECT_EQ(controller.imeInputModeForApp("com.apple.Terminal"), InputMode::Word);
+  EXPECT_EQ(controller.imeInputModeForApp("com.tencent.xinWeChat"), InputMode::Word);
+
+  int workbenchClearCount = 0;
+  QObject::connect(&controller, &SessionController::workbenchInputClearRequested, &controller,
+                   [&workbenchClearCount]() { ++workbenchClearCount; });
+
+  controller.cycleWorkbenchInputMode();
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("Sentence"));
+  // 修改工作台模式不得影响任何外部应用
+  EXPECT_EQ(controller.imeInputModeForApp("com.apple.Terminal"), InputMode::Word);
+  EXPECT_EQ(controller.imeInputModeForApp("com.tencent.xinWeChat"), InputMode::Word);
+
+  controller.cycleWorkbenchInputMode();
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("DirectEnglish"));
+  controller.cycleWorkbenchInputMode();
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("Word"));
+
+  // 3) 外部应用各自独立维护：Terminal 切为 DirectEnglish，微信保持 Word
+  const auto term1 = controller.handleImeKeyEvent(winToggle, "com.apple.Terminal");
+  EXPECT_EQ(term1.inputMode, "Sentence");
+  const auto term2 = controller.handleImeKeyEvent(linToggle, "com.apple.Terminal");
+  EXPECT_EQ(term2.inputMode, "DirectEnglish");
+  EXPECT_EQ(controller.imeInputModeForApp("com.apple.Terminal"), InputMode::DirectEnglish);
+  EXPECT_EQ(controller.imeInputModeForApp("com.tencent.xinWeChat"), InputMode::Word);
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("Word"));
+}
+
+TEST(SessionControllerTest, WordModeImmediateCommitDelimiterPassthroughAndRollingContextIsolation) {
+  ensureCoreApplication();
+  const auto tempDir = std::filesystem::temp_directory_path() / "babel_word_mode_rolling_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tempDir, ec);
+  std::filesystem::create_directories(tempDir, ec);
+  const auto dbPath = tempDir / "user_lexicon.sqlite3";
+
+  const std::vector<babel::fastpath::DictionaryEntry> dict = {
+      {0, "我", "wo", "w", 100.0},
+      {0, "河", "he", "h", 150.0},
+      {0, "和", "he", "h", 120.0},
+      {0, "爱", "ai", "a", 500.0},
+  };
+  auto store = std::make_shared<babel::fastpath::UserLexiconStore>(dbPath);
+  auto reranker = std::make_shared<babel::fastpath::StatisticalContextReranker>(store);
+
+  SessionController controller;
+  controller.setSharedFastCorrector(std::make_shared<babel::fastpath::FastCorrector>(
+      dict, babel::fastpath::EnglishWordList::fromWords({"he", "hello"})));
+  controller.setUserLexiconStore(store);
+  controller.setContextReranker(reranker);
+
+  // 预先注入单次个人 Bigram 习惯 ("我", "和")，仅前文为 "我" 时触发跨词 Bigram 浮升（不触发全局 Unigram）
+  store->recordSelection("我", "和");
+
+  int slowTriggerCount = 0;
+  controller.setDebounceScheduler(std::make_unique<babel::slowpath::DebounceScheduler>(
+      std::chrono::milliseconds(0), [&slowTriggerCount](const QString &) { ++slowTriggerCount; }));
+
+  // 1) 字词模式输入 "wo" -> 按 Tab 立即上屏 "我" 并清空预编辑，同时绝不触发慢流
+  controller.handleImeKeyDown(0, "w", 0, "com.tencent.xinWeChat");
+  const auto preHe = controller.handleImeKeyDown(0, "o", 0, "com.tencent.xinWeChat");
+  EXPECT_EQ(preHe.inputMode, "Word");
+  EXPECT_TRUE(preHe.previewText.empty());
+  const auto tabCommit = controller.handleImeKeyDown(48, "", 0, "com.tencent.xinWeChat");
+  EXPECT_TRUE(tabCommit.consumed);
+  EXPECT_EQ(tabCommit.action, "COMMIT_TEXT");
+  EXPECT_EQ(tabCommit.commitText, "我");
+  EXPECT_TRUE(controller.composingPreeditText().isEmpty());
+  EXPECT_EQ(slowTriggerCount, 0);
+
+  // 2) 连续输入 "he" 时利用滚动前文 "我" 将 "he 和" 浮升至候选第 1 项；然后按 Space 直接上屏 "he " 不替换中文
+  controller.handleImeKeyDown(0, "h", 0, "com.tencent.xinWeChat");
+  const auto heWord = controller.handleImeKeyDown(0, "e", 0, "com.tencent.xinWeChat");
+  ASSERT_GE(heWord.candidates.size(), 2u);
+  EXPECT_EQ(heWord.candidates[0], "he 和");
+
+  const auto spaceCommit = controller.handleImeKeyDown(49, " ", 0, "com.tencent.xinWeChat");
+  EXPECT_TRUE(spaceCommit.consumed);
+  EXPECT_EQ(spaceCommit.action, "COMMIT_TEXT");
+  EXPECT_EQ(spaceCommit.commitText, "he ");
+
+  // 3) 输入 "ip" 后按逗号直接提交 "ip,"（不替换）
+  controller.handleImeKeyDown(0, "i", 0, "com.tencent.xinWeChat");
+  controller.handleImeKeyDown(0, "p", 0, "com.tencent.xinWeChat");
+  const auto punctCommit = controller.handleImeKeyDown(43, ",", 0, "com.tencent.xinWeChat");
+  EXPECT_EQ(punctCommit.commitText, "ip,");
+
+  // 4) 重置会话（切窗口失焦）立即清空滚动前文：新窗口中输入 "he" 第 1 候选恢复基线英文 "he"
+  controller.resetImeSession();
+  controller.handleImeKeyDown(0, "h", 0, "com.apple.Notes");
+  const auto afterReset = controller.handleImeKeyDown(0, "e", 0, "com.apple.Notes");
+  ASSERT_FALSE(afterReset.candidates.empty());
+  EXPECT_EQ(afterReset.candidates[0], "he");
+  EXPECT_EQ(slowTriggerCount, 0);
+
+  // 5) 工作台字词模式选词立即提交历史并清空输入槽
+  std::vector<std::string> clipLog;
+  controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&clipLog));
+  int clearReq = 0;
+  QObject::connect(&controller, &SessionController::workbenchInputClearRequested, &controller,
+                   [&clearReq]() { ++clearReq; });
+  controller.submitKeystrokes(QStringLiteral("wo"), 2);
+  controller.selectCandidate(1);
+  EXPECT_EQ(controller.workbenchCommittedText().toStdString(), "我");
+  EXPECT_EQ(clearReq, 1);
+  EXPECT_EQ(slowTriggerCount, 0);
+
+  std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(SessionControllerTest, SentenceSwitchOutCommitsDraftAndDirectEnglishPassesThrough) {
+  ensureCoreApplication();
+  std::vector<std::string> log;
+  SessionController controller;
+  controller.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+      babel::fastpath::builtinSeedDictionary(), babel::fastpath::EnglishWordList::fromWords({"today"})));
+  controller.setClipboardWriter(std::make_unique<RecordingClipboardWriter>(&log));
+
+  // 1) IMKit 在整句模式下慢流已 Ready，按 Option+\ 切往 DirectEnglish 时直接提交英文主句
+  controller.setImeInputModeForApp("com.apple.TextEdit", babel::session::InputMode::Sentence);
+  controller.handleImeKeyDown(0, "w", 0, "com.apple.TextEdit");
+  controller.handleImeKeyDown(0, "o", 0, "com.apple.TextEdit");
+  controller.setReadyPreviewForTest(QStringLiteral("wo"), QStringLiteral("I am ready."), QStringLiteral("我准备好了。"));
+  const auto switchCommit = controller.handleImeKeyDown(42, "«", 1 << 19, "com.apple.TextEdit");
+  EXPECT_TRUE(switchCommit.consumed);
+  EXPECT_EQ(switchCommit.action, "COMMIT_TEXT");
+  EXPECT_EQ(switchCommit.commitText, "I am ready.");
+  EXPECT_EQ(switchCommit.inputMode, "DirectEnglish");
+  EXPECT_TRUE(switchCommit.modeChanged);
+  EXPECT_TRUE(controller.composingPreeditText().isEmpty());
+
+  // 2) DirectEnglish 下字母/空格/Enter 全部透传（consumed == false），直到 Option+\ 切回 Word
+  EXPECT_FALSE(controller.handleImeKeyDown(0, "a", 0, "com.apple.TextEdit").consumed);
+  EXPECT_FALSE(controller.handleImeKeyDown(49, " ", 0, "com.apple.TextEdit").consumed);
+  EXPECT_FALSE(controller.handleImeKeyDown(36, "\r", 0, "com.apple.TextEdit").consumed);
+  const auto backToWord = controller.handleImeKeyDown(42, "«", 1 << 19, "com.apple.TextEdit");
+  EXPECT_TRUE(backToWord.consumed);
+  EXPECT_EQ(backToWord.inputMode, "Word");
+  EXPECT_TRUE(backToWord.modeChanged);
+
+  // 3) 工作台从整句模式切出时同样按 Enter 口径自动提交草稿
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
+  controller.submitKeystrokes(QStringLiteral("today"), 5);
+  controller.setReadyPreviewForTest(QStringLiteral("today"), QStringLiteral("Today is good."), QStringLiteral("今天不错。"));
+  controller.cycleWorkbenchInputMode();
+  EXPECT_EQ(controller.workbenchInputMode(), QStringLiteral("DirectEnglish"));
+  EXPECT_EQ(controller.workbenchCommittedText().toStdString(), "Today is good.");
+  ASSERT_FALSE(log.empty());
+  EXPECT_EQ(log.back(), "clipboard:Today is good.");
 }

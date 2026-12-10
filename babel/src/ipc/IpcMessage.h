@@ -15,7 +15,8 @@ enum class MessageType {
   Reset,
   Commit,
   Heartbeat,
-  RequestTeachingTip
+  RequestTeachingTip,
+  SyncMode
 };
 
 std::string messageTypeToString(MessageType type);
@@ -25,6 +26,7 @@ struct KeyDownPayload {
   int keyCode = 0;
   int modifiers = 0;
   std::string characters;
+  std::string clientAppId = "default";
 };
 
 struct KeyDownResponsePayload {
@@ -43,6 +45,8 @@ struct KeyDownResponsePayload {
   std::string teachingTip;              ///< 按需生成的简体中文教学解析正文
   std::string teachingState = "Idle";   ///< 教学提示状态（Idle/Generating/Ready/Error）
   bool teachingVisible = false;         ///< 系统输入法浮窗右下教学提示栏是否展开
+  std::string inputMode = "Word";       ///< 当前生效输入模式（DirectEnglish/Word/Sentence）
+  bool modeChanged = false;             ///< 本次按键或同步是否触发模式切换
 };
 
 struct HelloResponsePayload {
@@ -50,6 +54,7 @@ struct HelloResponsePayload {
   std::string daemonStatus = "READY";
   bool modelAvailable = false;
   std::string modelPath;
+  std::string inputMode = "Word";
 };
 
 struct IpcMessage {

@@ -8,6 +8,26 @@ public class BabelInputController: IMKInputController {
     private weak var lastClient: (IMKTextInput & NSObjectProtocol)?
     private var lastCursorRect: NSRect = .zero
     private var previewPollTimer: Timer?
+    private var currentInputMode: String = "Word"
+    private var currentClientAppId: String = "default"
+
+    private func resolveClientAppId(_ client: (IMKTextInput & NSObjectProtocol)?) -> String {
+        if let bundleId = client?.bundleIdentifier(), !bundleId.isEmpty {
+            return bundleId
+        }
+        return "default"
+    }
+
+    private func resolveCursorRect(for client: (IMKTextInput & NSObjectProtocol)?) -> NSRect {
+        var lineHeightRect = NSRect.zero
+        if let client = client {
+            _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineHeightRect)
+        }
+        if lineHeightRect != .zero {
+            lastCursorRect = lineHeightRect
+        }
+        return lineHeightRect != .zero ? lineHeightRect : lastCursorRect
+    }
 
     private func stopPreviewPolling() {
         previewPollTimer?.invalidate()
@@ -36,6 +56,7 @@ public class BabelInputController: IMKInputController {
     private func renderPanel(from result: KeyDownResult, cursorRect: NSRect) {
         MainActor.assumeIsolated {
             CandidatePanel.shared.update(
+                inputMode: result.inputMode,
                 previewText: result.previewText,
                 previewState: result.previewState,
                 learningTip: result.learningTip,
@@ -117,12 +138,61 @@ public class BabelInputController: IMKInputController {
         }
 
         let keyCode = Int(event.keyCode)
+        let appId = resolveClientAppId(client ?? lastClient)
+        currentClientAppId = appId
+
+        // 最高优先级：无条件拦截 Option+\（keyCode=42），无论是否处于预编辑态或纯英文直通态
+        let hasCtrlOrCmd = !event.modifierFlags.intersection([.command, .control]).isEmpty
+        let isOptionBackslash = (keyCode == 42) && !hasCtrlOrCmd
+            && event.modifierFlags.contains(.option)
+            && !event.modifierFlags.contains(.shift)
+        if isOptionBackslash {
+            let mods = Int(event.modifierFlags.rawValue)
+            guard let result = ipcClient.sendKeyDown(
+                keyCode: keyCode,
+                characters: "\\",
+                modifiers: mods,
+                clientAppId: appId
+            ) else {
+                clearClientMarkedText(client)
+                MainActor.assumeIsolated {
+                    CandidatePanel.shared.hide()
+                }
+                return false
+            }
+            currentInputMode = result.inputMode
+            if result.action == "COMMIT_TEXT", let activeClient = client ?? lastClient {
+                clearClientMarkedText(activeClient)
+                if !result.commitText.isEmpty {
+                    activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+                }
+            } else {
+                clearClientMarkedText(client)
+            }
+            let rect = resolveCursorRect(for: client ?? lastClient)
+            MainActor.assumeIsolated {
+                CandidatePanel.shared.hide()
+                CandidatePanel.shared.showModeHud(mode: result.inputMode, cursorRect: rect)
+            }
+            return true
+        }
+
+        // 纯英文直通模式：本地直接零 IPC 短路放行（保证 IDE 代码补全与游戏按键零延迟无干扰）
+        if currentInputMode == "DirectEnglish" {
+            if hasMarkedText {
+                clearClientMarkedText(client)
+                MainActor.assumeIsolated {
+                    CandidatePanel.shared.hide()
+                }
+            }
+            return false
+        }
 
         // 检测到系统/应用快捷键修饰键时清除宿主 Marked Text、隐藏候选窗并重置后端状态，直接透传；
         // 例外：预编辑态下仅按 Option+←/→（按词跳转）、Option+Enter（提交中文核对句）或 Option+/（教学提示）且无 Command/Control 时放行给后端
         let unsupportedMods = event.modifierFlags.intersection([.command, .control, .option])
         let isComposingAltShortcut = hasMarkedText
-            && event.modifierFlags.intersection([.command, .control]).isEmpty
+            && !hasCtrlOrCmd
             && event.modifierFlags.contains(.option)
             && (keyCode == 123 || keyCode == 124 || keyCode == 36 || keyCode == 76 || keyCode == 44)
         if !unsupportedMods.isEmpty && !isComposingAltShortcut {
@@ -140,9 +210,14 @@ public class BabelInputController: IMKInputController {
         })
         let modifiers = Int(event.modifierFlags.rawValue)
 
-        BabelLogger.event.debug("handleEvent: keyCode=\(keyCode) chars=\(printableChars)")
+        BabelLogger.event.debug("handleEvent: app=\(appId) mode=\(self.currentInputMode) keyCode=\(keyCode) chars=\(printableChars)")
 
-        guard let result = ipcClient.sendKeyDown(keyCode: keyCode, characters: printableChars, modifiers: modifiers) else {
+        guard let result = ipcClient.sendKeyDown(
+            keyCode: keyCode,
+            characters: printableChars,
+            modifiers: modifiers,
+            clientAppId: appId
+        ) else {
             // IPC 不可达时清理残留预编辑并无感降级为直通英文，严禁丢键
             clearClientMarkedText(client)
             MainActor.assumeIsolated {
@@ -151,6 +226,8 @@ public class BabelInputController: IMKInputController {
             BabelLogger.event.info("IPC unreachable, passing through")
             return false
         }
+
+        currentInputMode = result.inputMode
 
         guard let activeClient = client else {
             return result.consumed
@@ -210,14 +287,67 @@ public class BabelInputController: IMKInputController {
 
     override public func activateServer(_ sender: Any!) {
         super.activateServer(sender)
-        if let client = sender as? (IMKTextInput & NSObjectProtocol) {
+        let client = sender as? (IMKTextInput & NSObjectProtocol)
+        if let client = client {
             lastClient = client
         }
-        BabelLogger.lifecycle.info("activateServer called")
+        currentClientAppId = resolveClientAppId(client ?? lastClient)
+        BabelLogger.lifecycle.info("activateServer called app=\(self.currentClientAppId)")
         _ = ipcClient.connectIfNeeded()
+        if let synced = ipcClient.syncMode(clientAppId: currentClientAppId) {
+            currentInputMode = synced.inputMode
+        }
+        let rect = resolveCursorRect(for: client ?? lastClient)
+        let activeMode = currentInputMode
         MainActor.assumeIsolated {
             CandidatePanel.shared.onTeachingCapClicked = { [weak self] in
                 self?.handleTeachingCapClicked()
+            }
+            CandidatePanel.shared.showModeHud(mode: activeMode, cursorRect: rect)
+        }
+    }
+
+    override public func menu() -> NSMenu! {
+        let menu = NSMenu(title: "Babel")
+        let items: [(title: String, mode: String)] = [
+            ("纯英文直通（En）", "DirectEnglish"),
+            ("字词混输（默认）", "Word"),
+            ("整句 AI 译写", "Sentence"),
+        ]
+        for entry in items {
+            let item = NSMenuItem(
+                title: entry.title,
+                action: #selector(handleSelectModeFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = entry.mode
+            item.target = self
+            item.state = (entry.mode == currentInputMode) ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func handleSelectModeFromMenu(_ sender: NSMenuItem) {
+        guard let targetMode = sender.representedObject as? String else {
+            return
+        }
+        let appId = resolveClientAppId(self.client() ?? lastClient)
+        currentClientAppId = appId
+        if let result = ipcClient.syncMode(clientAppId: appId, requestedMode: targetMode) {
+            currentInputMode = result.inputMode
+            if result.action == "COMMIT_TEXT", let activeClient = self.client() ?? lastClient {
+                clearClientMarkedText(activeClient)
+                if !result.commitText.isEmpty {
+                    activeClient.insertText(result.commitText, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+                }
+            } else {
+                clearClientMarkedText(self.client() ?? lastClient)
+            }
+            let rect = resolveCursorRect(for: self.client() ?? lastClient)
+            MainActor.assumeIsolated {
+                CandidatePanel.shared.hide()
+                CandidatePanel.shared.showModeHud(mode: result.inputMode, cursorRect: rect)
             }
         }
     }

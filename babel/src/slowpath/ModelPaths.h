@@ -14,7 +14,8 @@ class ModelPaths {
   static constexpr const char *kLowSlowPathModelFileName = "qwen2.5-3b-instruct-q4_k_m.gguf";
   static constexpr const char *kMediumSlowPathModelFileName = "qwen2.5-7b-instruct-q4_k_m.gguf";
   static constexpr const char *kHighSlowPathModelFileName = "qwen2.5-14b-instruct-q4_k_m.gguf";
-  static constexpr const char *kRerankerModelFileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
+  static constexpr const char *kRerankerModelFileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
+  static constexpr const char *kLegacyRerankerModelFileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
 
   /// 慢流整句生成允许切换的硬编码 Qwen2.5 模型白名单（Low → Medium → High）。
   static const std::vector<std::string> &supportedSlowPathModelFileNames();
@@ -32,13 +33,15 @@ class ModelPaths {
   /// 5. 默认返回 conventionalModelFilePath()
   static std::filesystem::path resolveModelFilePath();
 
-  /// 016-neural-context-reranker：独立轻量上下文重排模型约定文件路径
-  /// （`conventionalModelDirectory()` 下的 `qwen2.5-0.5b-instruct-q4_k_m.gguf`）。
+  /// 016/026-neural-context-reranker：独立轻量上下文重排模型约定文件路径
+  /// （`conventionalModelDirectory()` 下的 `qwen2.5-1.5b-instruct-q4_k_m.gguf`）。
   static std::filesystem::path conventionalRerankerModelFilePath();
 
-  /// 016-neural-context-reranker：解析最终生效的轻量重排模型路径：
+  /// 016/026-neural-context-reranker：解析最终生效的轻量重排模型路径：
   /// 1. 环境变量 BABEL_RERANKER_MODEL_PATH（支持 `~` 展开）
-  /// 2. conventionalRerankerModelFilePath()
+  /// 2. conventionalRerankerModelFilePath()（1.5B 优先，若存在）
+  /// 3. conventionalModelDirectory() / kLegacyRerankerModelFileName（0.5B 兼容回退，若存在）
+  /// 4. 默认返回 conventionalRerankerModelFilePath()
   static std::filesystem::path resolveRerankerModelFilePath();
 };
 

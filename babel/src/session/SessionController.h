@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "babel/src/fastpath/ContextReranker.h"
@@ -22,6 +23,7 @@
 #include "babel/src/ipc/IpcMessage.h"
 #include "babel/src/session/DraftTypes.h"
 #include "babel/src/session/ImeKeyEvent.h"
+#include "babel/src/session/InputMode.h"
 #include "babel/src/session/OutputPreviewTypes.h"
 #include "babel/src/slowpath/ModelCatalog.h"
 
@@ -96,9 +98,13 @@ class SessionController : public QObject {
   Q_PROPERTY(QString teachingTipState READ teachingTipState NOTIFY teachingTipStateChanged)
   Q_PROPERTY(QString teachingTipText READ teachingTipText NOTIFY teachingTipTextChanged)
   Q_PROPERTY(bool isLowTierTeachingModel READ isLowTierTeachingModel NOTIFY currentModelNameChanged)
+  // 026-input-modes-and-reranker-upgrade：工作台独立输入模式（默认 Word，不跨重启持久化）
+  Q_PROPERTY(QString workbenchInputMode READ workbenchInputMode WRITE setWorkbenchInputMode
+                 NOTIFY workbenchInputModeChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 5;
+  static constexpr int kMaxRollingContextChars = 64;
 
   explicit SessionController(QObject *parent = nullptr);
   ~SessionController() override;
@@ -201,10 +207,25 @@ class SessionController : public QObject {
   QString workbenchCommittedText() const { return m_workbenchCommittedText; }
   QStringList workbenchHistory() const { return m_workbenchHistory; }
 
-  /// 统一处理输入法按键事件（方案 A 统一空格分词混输，数字键/Tab 主动选词，支持句中光标移动与编辑）
-  babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0);
+  /// 026：工作台独立输入模式（与外部应用模式彻底隔离，不跨重启持久化）
+  QString workbenchInputMode() const;
+  void setWorkbenchInputMode(const QString &mode);
+  InputMode workbenchInputModeEnum() const noexcept { return m_workbenchInputMode; }
+  void setWorkbenchInputModeEnum(InputMode mode);
+  Q_INVOKABLE void cycleWorkbenchInputMode();
+
+  /// 026：系统输入法按宿主应用标识隔离的输入模式查询与同步（默认 Word，不跨重启持久化）
+  InputMode imeInputModeForApp(const std::string &clientAppId) const;
+  void setImeInputModeForApp(const std::string &clientAppId, InputMode mode);
+  babel::ipc::KeyDownResponsePayload syncImeMode(const std::string &clientAppId,
+                                                   const std::string &requestedMode = "");
+
+  /// 统一处理输入法按键事件（按当前宿主应用模式分派：纯英文直通 / 字词上屏 / 整句混输）
+  babel::ipc::KeyDownResponsePayload handleImeKeyDown(int keyCode, const std::string &characters, int modifiers = 0,
+                                                        const std::string &clientAppId = "default");
   /// 平台无关输入法按键处理入口（供 macOS / Windows / Linux 适配器统一复用）
-  babel::ipc::KeyDownResponsePayload handleImeKeyEvent(const ImeKeyEvent &event);
+  babel::ipc::KeyDownResponsePayload handleImeKeyEvent(const ImeKeyEvent &event,
+                                                         const std::string &clientAppId = "default");
   /// 无状态导出当前 IMKit 整句组合态最新预览与候选快照（供 POLL_PREVIEW 异步刷新）
   babel::ipc::KeyDownResponsePayload pollImePreview() const;
 
@@ -293,11 +314,22 @@ class SessionController : public QObject {
   void teachingTipStateChanged();
   /// 024-ui-redesign-and-teaching-panel：教学提示正文变更时发出
   void teachingTipTextChanged();
+  /// 026-input-modes-and-reranker-upgrade：工作台输入模式变化或模式切换提交需清空工作台输入槽时发出
+  void workbenchInputModeChanged();
+  void workbenchInputClearRequested();
 
  private:
+  static std::string normalizeClientAppId(const std::string &clientAppId);
+  InputMode activeImeInputMode() const;
   void clearImeBuffersOnly();
+  void clearImeWordCompositionKeepRollingContext();
   void syncImeComposingPipeline();
+  void submitKeystrokesInternal(const QString &text, int cursorPosition, bool fromIme, InputMode activeMode);
   std::string resolveCurrentImePreviewText(bool commitSecondaryChinese = false) const;
+  babel::ipc::KeyDownResponsePayload switchImeModeAndMaybeCommit(const std::string &appKey, InputMode nextMode);
+  void appendRollingContext(QString &buffer, const QString &token);
+  babel::fastpath::ContextWindow buildModeContextWindow(const babel::fastpath::PinyinLattice &lattice, int tokenIndex,
+                                                        InputMode activeMode, const QString &rollingBuffer) const;
   void cancelInFlightSlowPath();
   void cancelInFlightTeachingTip();
   void invalidateTeachingTip();
@@ -306,7 +338,7 @@ class SessionController : public QObject {
   void alignAndApplyManualOverrides(babel::fastpath::PinyinLattice &lattice);
   void triggerNeuralPrefetch(const babel::fastpath::ContextWindow &ctx);
   void rebuildDebugPreviewText();
-  void refreshNormalizedAndSlowPath();
+  void refreshNormalizedAndSlowPath(InputMode activeMode);
   void loadInputSchemeSettings();
   void saveInputSchemeSettings() const;
   void ensureAuxiliarySchemeDataLoaded();
@@ -314,7 +346,7 @@ class SessionController : public QObject {
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
 
   void onSlowPathTriggered(const QString &inputSnapshot);
-  void resetSessionData();
+  void resetSessionData(bool clearWorkbenchRollingContext = true);
   void applyModelSwitchResult(std::shared_ptr<babel::slowpath::LlmEngine> engine, bool success,
                               const std::filesystem::path &finalModelPath, const QString &noticeText);
 
@@ -382,6 +414,13 @@ class SessionController : public QObject {
   bool m_mainWindowVisible = false;
   QString m_workbenchCommittedText;
   QStringList m_workbenchHistory;
+
+  // 026-input-modes-and-reranker-upgrade：模式状态表与隔离滚动前文缓冲（不持久化）
+  InputMode m_workbenchInputMode = InputMode::Word;
+  std::unordered_map<std::string, InputMode> m_appInputModes;
+  std::string m_activeImeClientAppId = "default";
+  QString m_workbenchRollingContext;
+  QString m_imeRollingContext;
 };
 
 }  // namespace babel::session

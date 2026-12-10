@@ -18,6 +18,8 @@ public struct KeyDownResult: Sendable {
     public let teachingTip: String
     public let teachingState: String
     public let teachingVisible: Bool
+    public let inputMode: String
+    public let modeChanged: Bool
 }
 
 /// Unix Domain Socket 低延迟 IPC 客户端
@@ -137,13 +139,29 @@ public final class IpcClient {
         BabelLogger.ipc.debug("Sent RESET seq=\(self.seq)")
     }
 
-    public func sendKeyDown(keyCode: Int, characters: String, modifiers: Int) -> KeyDownResult? {
+    public func sendKeyDown(
+        keyCode: Int,
+        characters: String,
+        modifiers: Int,
+        clientAppId: String = "default"
+    ) -> KeyDownResult? {
         let payload: [String: Any] = [
             "keyCode": keyCode,
             "characters": characters,
             "modifiers": modifiers,
+            "clientAppId": clientAppId.isEmpty ? "default" : clientAppId,
         ]
         return sendRequest(type: "KEY_DOWN", payload: payload)
+    }
+
+    public func syncMode(clientAppId: String = "default", requestedMode: String? = nil) -> KeyDownResult? {
+        var payload: [String: Any] = [
+            "clientAppId": clientAppId.isEmpty ? "default" : clientAppId,
+        ]
+        if let requestedMode = requestedMode, !requestedMode.isEmpty {
+            payload["requestedMode"] = requestedMode
+        }
+        return sendRequest(type: "SYNC_MODE", payload: payload)
     }
 
     public func pollPreview() -> KeyDownResult? {
@@ -259,6 +277,8 @@ public final class IpcClient {
         let teachingTip = (payloadObj["teachingTip"] as? String) ?? ""
         let teachingState = (payloadObj["teachingState"] as? String) ?? "Idle"
         let teachingVisible = (payloadObj["teachingVisible"] as? Bool) ?? false
+        let inputMode = (payloadObj["inputMode"] as? String) ?? "Word"
+        let modeChanged = (payloadObj["modeChanged"] as? Bool) ?? false
 
         return KeyDownResult(
             consumed: consumed,
@@ -275,7 +295,9 @@ public final class IpcClient {
             cursorPosition: cursorPosition,
             teachingTip: teachingTip,
             teachingState: teachingState,
-            teachingVisible: teachingVisible
+            teachingVisible: teachingVisible,
+            inputMode: inputMode,
+            modeChanged: modeChanged
         )
     }
 }

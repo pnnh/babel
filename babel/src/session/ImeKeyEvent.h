@@ -20,6 +20,7 @@ enum class ImeKey {
   Minus,
   Equal,
   Slash,
+  Backslash,
   Printable,
 };
 

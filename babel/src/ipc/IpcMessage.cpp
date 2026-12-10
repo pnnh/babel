@@ -23,6 +23,8 @@ std::string messageTypeToString(MessageType type) {
       return "HEARTBEAT";
     case MessageType::RequestTeachingTip:
       return "REQUEST_TEACHING_TIP";
+    case MessageType::SyncMode:
+      return "SYNC_MODE";
     default:
       return "UNKNOWN";
   }
@@ -36,6 +38,7 @@ MessageType stringToMessageType(const std::string &str) {
   if (str == "COMMIT") return MessageType::Commit;
   if (str == "HEARTBEAT") return MessageType::Heartbeat;
   if (str == "REQUEST_TEACHING_TIP") return MessageType::RequestTeachingTip;
+  if (str == "SYNC_MODE") return MessageType::SyncMode;
   return MessageType::Unknown;
 }
 
@@ -118,6 +121,8 @@ IpcMessage IpcMessage::makeKeyDownResponse(uint64_t seq, const KeyDownResponsePa
   obj[QStringLiteral("teachingTip")] = QString::fromStdString(payload.teachingTip);
   obj[QStringLiteral("teachingState")] = QString::fromStdString(payload.teachingState);
   obj[QStringLiteral("teachingVisible")] = payload.teachingVisible;
+  obj[QStringLiteral("inputMode")] = QString::fromStdString(payload.inputMode.empty() ? "Word" : payload.inputMode);
+  obj[QStringLiteral("modeChanged")] = payload.modeChanged;
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;
@@ -133,6 +138,7 @@ IpcMessage IpcMessage::makeHelloResponse(uint64_t seq, const HelloResponsePayloa
   obj[QStringLiteral("daemonStatus")] = QString::fromStdString(payload.daemonStatus);
   obj[QStringLiteral("modelAvailable")] = payload.modelAvailable;
   obj[QStringLiteral("modelPath")] = QString::fromStdString(payload.modelPath);
+  obj[QStringLiteral("inputMode")] = QString::fromStdString(payload.inputMode.empty() ? "Word" : payload.inputMode);
 
   msg.rawPayloadJson = QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString();
   return msg;

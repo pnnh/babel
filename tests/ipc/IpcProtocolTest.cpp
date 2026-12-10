@@ -120,6 +120,7 @@ TEST(IpcProtocolTest, UnixDomainSocketServerKeyDownStateMachineCoversUnifiedSele
   auto corrector = std::make_shared<FastCorrector>(
       makeImeTestDictionary(), EnglishWordList::fromWords({"today", "hello"}));
   UnixDomainSocketServer server(corrector);
+  server.syncMode("default", "Sentence");
 
   // 非组合态下空格/反引号/数字/回车/Esc/退格全部透传（013 移除反引号引导入口）
   EXPECT_FALSE(server.handleKeyDown(49, " ").consumed);
@@ -215,6 +216,7 @@ TEST(IpcProtocolTest, UnixDomainSocketServerZeroHitHintTwoStageEscapeAndNumericE
   auto corrector = std::make_shared<FastCorrector>(
       makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"}));
   UnixDomainSocketServer server(corrector);
+  server.syncMode("default", "Sentence");
 
   // 1. 输入真全库零命中串 "xyzqwert"：策略 A 保留原串且响应包含中性提示 candidateHint
   KeyDownResponsePayload latest;
@@ -314,6 +316,7 @@ TEST(IpcProtocolTest, ControlCharactersInKeyDownDoNotPolluteComposition) {
 TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
   auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
   UnixDomainSocketServer server(corrector);
+  server.syncMode("default", "Sentence");
 
   const auto idle = server.pollPreview();
   EXPECT_FALSE(idle.consumed);
@@ -345,6 +348,7 @@ TEST(IpcProtocolTest, PollPreviewExportsLiveStateAndResetsWhenIdle) {
 
 TEST(IpcProtocolTest, WorkbenchUsesUnifiedManualSelectionPipeline) {
   babel::session::SessionController controller;
+  controller.setWorkbenchInputMode(QStringLiteral("Sentence"));
   controller.setFastCorrector(
       std::make_unique<FastCorrector>(makeImeTestDictionary(), EnglishWordList::fromWords({"today", "todays"})));
   controller.setMainWindowVisible(true);
@@ -455,6 +459,7 @@ TEST(IpcProtocolTest, RequestTeachingTipSerializesFieldsAndEnforcesReadyGuardOve
   babel::session::SessionController controller;
   controller.setFastCorrector(std::make_unique<FastCorrector>(makeImeTestDictionary()));
   UnixDomainSocketServer server(&controller);
+  server.syncMode("default", "Sentence");
 
   // 闲置态 Option+/ -> 不消费，透传宿主
   const auto idleAltSlash = server.handleKeyDown(44, "÷", 1 << 19);
@@ -485,4 +490,57 @@ TEST(IpcProtocolTest, RequestTeachingTipSerializesFieldsAndEnforcesReadyGuardOve
   const auto closedByKey = server.handleKeyDown(44, "÷", 1 << 19);
   EXPECT_TRUE(closedByKey.consumed);
   EXPECT_FALSE(closedByKey.teachingVisible);
+}
+
+TEST(IpcProtocolTest, SyncModeSerializationAndPerAppIsolation) {
+  // 1) SYNC_MODE 消息往返序列化与 inputMode / modeChanged 字段校验
+  KeyDownResponsePayload syncPayload;
+  syncPayload.consumed = true;
+  syncPayload.action = "COMMIT_TEXT";
+  syncPayload.commitText = "Hello world.";
+  syncPayload.inputMode = "DirectEnglish";
+  syncPayload.modeChanged = true;
+
+  const IpcMessage encoded = IpcMessage::makeKeyDownResponse(501, syncPayload, MessageType::SyncMode);
+  std::vector<uint8_t> frame = encoded.serialize();
+  const auto decoded = tryExtractFrame(frame);
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded->type, MessageType::SyncMode);
+
+  const QJsonObject obj = QJsonDocument::fromJson(QByteArray::fromStdString(decoded->rawPayloadJson)).object();
+  EXPECT_EQ(obj.value(QStringLiteral("inputMode")).toString(), QStringLiteral("DirectEnglish"));
+  EXPECT_TRUE(obj.value(QStringLiteral("modeChanged")).toBool(false));
+  EXPECT_EQ(obj.value(QStringLiteral("commitText")).toString(), QStringLiteral("Hello world."));
+
+  // 2) HelloResponsePayload 默认包含 inputMode
+  babel::ipc::HelloResponsePayload hello;
+  hello.inputMode = "Word";
+  std::vector<uint8_t> helloFrame = IpcMessage::makeHelloResponse(502, hello).serialize();
+  const auto decodedHello = tryExtractFrame(helloFrame);
+  ASSERT_TRUE(decodedHello.has_value());
+  const QJsonObject helloObj =
+      QJsonDocument::fromJson(QByteArray::fromStdString(decodedHello->rawPayloadJson)).object();
+  EXPECT_EQ(helloObj.value(QStringLiteral("inputMode")).toString(), QStringLiteral("Word"));
+
+  // 3) 服务端按 clientAppId 隔离：VS Code 切换不影响微信与默认客户端
+  auto corrector = std::make_shared<FastCorrector>(makeImeTestDictionary());
+  UnixDomainSocketServer server(corrector);
+
+  EXPECT_EQ(server.syncMode("com.microsoft.VSCode").inputMode, "Word");
+  EXPECT_EQ(server.syncMode("com.tencent.xinWeChat").inputMode, "Word");
+
+  // VS Code 按 Option+\ 从 Word -> Sentence
+  const auto vsToSentence = server.handleKeyDown(42, "«", 1 << 19, "com.microsoft.VSCode");
+  EXPECT_TRUE(vsToSentence.consumed);
+  EXPECT_TRUE(vsToSentence.modeChanged);
+  EXPECT_EQ(vsToSentence.inputMode, "Sentence");
+  EXPECT_EQ(server.syncMode("com.tencent.xinWeChat").inputMode, "Word");
+
+  // VS Code 再按 Option+\ 从 Sentence -> DirectEnglish
+  const auto vsToDirect = server.handleKeyDown(42, "«", 1 << 19, "com.microsoft.VSCode");
+  EXPECT_EQ(vsToDirect.inputMode, "DirectEnglish");
+  // DirectEnglish 下字母直接透传
+  EXPECT_FALSE(server.handleKeyDown(4, "h", 0, "com.microsoft.VSCode").consumed);
+  // 微信仍停留在 Word 模式正常接收输入
+  EXPECT_TRUE(server.handleKeyDown(4, "h", 0, "com.tencent.xinWeChat").consumed);
 }

@@ -138,11 +138,19 @@ void UnixDomainSocketServer::resetSession() {
 }
 
 KeyDownResponsePayload UnixDomainSocketServer::handleKeyDown(int keyCode, const std::string &characters,
-                                                             int modifiers) {
+                                                             int modifiers, const std::string &clientAppId) {
   if (!m_sessionController) {
     return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
   }
-  return m_sessionController->handleImeKeyDown(keyCode, characters, modifiers);
+  return m_sessionController->handleImeKeyDown(keyCode, characters, modifiers, clientAppId);
+}
+
+KeyDownResponsePayload UnixDomainSocketServer::syncMode(const std::string &clientAppId,
+                                                        const std::string &requestedMode) {
+  if (!m_sessionController) {
+    return KeyDownResponsePayload{false, "NONE", "", "", {}, 0, 0, "", "", ""};
+  }
+  return m_sessionController->syncImeMode(clientAppId, requestedMode);
 }
 
 KeyDownResponsePayload UnixDomainSocketServer::pollPreview() const {
@@ -174,6 +182,18 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
     std::error_code ec;
     helloPayload.modelAvailable = std::filesystem::exists(modelPath, ec) && !ec;
     helloPayload.modelPath = modelPath.string();
+    std::string clientAppId = "default";
+    const QByteArray helloBytes(msg.rawPayloadJson.data(), static_cast<qsizetype>(msg.rawPayloadJson.size()));
+    const QJsonDocument helloDoc = QJsonDocument::fromJson(helloBytes);
+    if (helloDoc.isObject()) {
+      const QString appId = helloDoc.object().value(QStringLiteral("clientAppId")).toString();
+      if (!appId.isEmpty()) {
+        clientAppId = appId.toStdString();
+      }
+    }
+    if (m_sessionController) {
+      helloPayload.inputMode = babel::session::inputModeToString(m_sessionController->imeInputModeForApp(clientAppId));
+    }
 
     const IpcMessage resp = IpcMessage::makeHelloResponse(msg.seq, helloPayload);
     const auto frame = resp.serialize();
@@ -215,6 +235,30 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
     return;
   }
 
+  if (msg.type == MessageType::SyncMode) {
+    std::string clientAppId = "default";
+    std::string requestedMode;
+    const QByteArray bytes(msg.rawPayloadJson.data(), static_cast<qsizetype>(msg.rawPayloadJson.size()));
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+    if (doc.isObject()) {
+      const QJsonObject obj = doc.object();
+      const QString appId = obj.value(QStringLiteral("clientAppId")).toString();
+      if (!appId.isEmpty()) {
+        clientAppId = appId.toStdString();
+      }
+      requestedMode = obj.value(QStringLiteral("requestedMode")).toString().toStdString();
+    }
+    const KeyDownResponsePayload syncResp = syncMode(clientAppId, requestedMode);
+    const IpcMessage resp = IpcMessage::makeKeyDownResponse(msg.seq, syncResp, MessageType::SyncMode);
+    const auto frame = resp.serialize();
+    const qint64 written =
+        socket->write(reinterpret_cast<const char *>(frame.data()), static_cast<qint64>(frame.size()));
+    socket->flush();
+    spdlog::debug("[UnixDomainSocketServer] SYNC_MODE seq={} app={} mode={} -> {} written={}B", msg.seq, clientAppId,
+                  requestedMode, syncResp.inputMode, written);
+    return;
+  }
+
   if (msg.type == MessageType::KeyDown) {
     const auto startTime = std::chrono::steady_clock::now();
     KeyDownResponsePayload keyResp;
@@ -226,12 +270,17 @@ void UnixDomainSocketServer::processMessage(QLocalSocket *socket, const IpcMessa
     int keyCode = 0;
     std::string characters;
     int modifiers = 0;
+    std::string clientAppId = "default";
     if (doc.isObject()) {
       const QJsonObject obj = doc.object();
       keyCode = obj.value(QStringLiteral("keyCode")).toInt(0);
       characters = obj.value(QStringLiteral("characters")).toString().toStdString();
       modifiers = obj.value(QStringLiteral("modifiers")).toInt(0);
-      keyResp = handleKeyDown(keyCode, characters, modifiers);
+      const QString appId = obj.value(QStringLiteral("clientAppId")).toString();
+      if (!appId.isEmpty()) {
+        clientAppId = appId.toStdString();
+      }
+      keyResp = handleKeyDown(keyCode, characters, modifiers, clientAppId);
     } else {
       spdlog::warn("[UnixDomainSocketServer] KEY_DOWN seq={} has invalid JSON payload: {}", msg.seq,
                    msg.rawPayloadJson);
