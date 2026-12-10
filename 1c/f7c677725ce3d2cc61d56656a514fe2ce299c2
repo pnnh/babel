@@ -1,0 +1,58 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+README.md
+  h_6465a203f88bd5 57-59,129,133,164-165,170-171
+babel/content/Main.qml
+  h_6465a203f88bd5 39-46,58,63-64,88-96,100-135,175-179,243-264,266,313-332,335,511,514,700,703
+babel/src/ipc/IpcMessage.cpp
+  h_6465a203f88bd5 26-27,41,124-125,141
+babel/src/ipc/IpcMessage.h
+  h_6465a203f88bd5 18-19,29,48-49,57
+babel/src/ipc/UnixDomainSocketServer.cpp
+  h_6465a203f88bd5 141,145-153,185-196,238-261,273,279-283
+babel/src/ipc/UnixDomainSocketServer.h
+  h_6465a203f88bd5 43-47
+babel/src/session/ImeKeyEvent.cpp
+  h_6465a203f88bd5 21-22,89-91,160-162,231-233
+babel/src/session/ImeKeyEvent.h
+  h_6465a203f88bd5 23
+babel/src/session/InputMode.h
+  h_6465a203f88bd5 1-50
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 171-277,868,874-876,959,968,1007-1046,1060,1063,1078,1107,1233-1261,1273,1641,1676-1681,1685,1690-1692,1708,1715-1734,1756-1758,1763-1802,1804-1806,1809-1810,1812-1813,1816-1818,1822-1826,1833,1836-1851,1856,1860,1867,1875-1877,1917,1921-1923,1962-1966,1987-1991,2001-2105,2110-2143,2147,2152,2163,2177,2179
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 13,26,101-103,107,210-225,227-228,317-319,322-323,325,327,329-332,341,349,417-423
+babel/src/slowpath/ModelPaths.cpp
+  h_6465a203f88bd5 119-128
+babel/src/slowpath/ModelPaths.h
+  h_6465a203f88bd5 17-18,36-37,40,42-44
+macos/BabelInputMethod/BabelInputController.swift
+  h_6465a203f88bd5 11-30,59,141-189,195,213,215-220,230-231,290-291,294-295,297-301,306-351
+macos/BabelInputMethod/CandidatePanel.swift
+  h_6465a203f88bd5 26-31,173-209,218,220,233-234,237,391-435
+macos/BabelInputMethod/IpcClient.swift
+  h_6465a203f88bd5 21-22,142-147,152,157-166,280-281,298-300
+specs/026-input-modes-and-reranker-upgrade/plan.md
+  h_6465a203f88bd5 1-42
+specs/026-input-modes-and-reranker-upgrade/spec.md
+  h_6465a203f88bd5 1-81
+specs/026-input-modes-and-reranker-upgrade/tasks.md
+  h_6465a203f88bd5 1-40
+tests/ipc/IpcProtocolTest.cpp
+  h_6465a203f88bd5 123,219,319,351,462,494-546
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 414,455,585,640,680-681,794,818-819,982,1129,1170,1249,1350-1351,1382-1383,1435,1488-1489,1566-1734
+tests/slowpath/ModelPathsTest.cpp
+  h_6465a203f88bd5 8,107,111-137,140-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1cf7c677725ce3d2cc61d56656a514fe2ce299c2",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
