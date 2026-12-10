@@ -1,0 +1,48 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+README.md
+  h_6465a203f88bd5 42,192,222
+babel/CMakeLists.txt
+  h_6465a203f88bd5 61
+babel/content/dictionaries/NOTICE-english-wordfreq.txt
+  h_6465a203f88bd5 1-10
+babel/content/dictionaries/common-english-words.txt
+  h_6465a203f88bd5 1-113444
+babel/main.cpp
+  h_6465a203f88bd5 17,30-33,57-58,107
+babel/src/fastpath/DictionaryPaths.h
+  h_6465a203f88bd5 31-32
+babel/src/fastpath/EnglishWordList.cpp
+  h_6465a203f88bd5 5-6,36,41,45-51,53-54,56,58-59,75-84,145-155,159,162-169,171-219,221
+babel/src/fastpath/EnglishWordList.h
+  h_6465a203f88bd5 15,28,61-66,70
+dicts/scripts/build_english_wordforms.py
+  h_6465a203f88bd5 1-224
+specs/025-english-wordform-dict-upgrade/checklists/requirements.md
+  h_6465a203f88bd5 1-23
+specs/025-english-wordform-dict-upgrade/data-model.md
+  h_6465a203f88bd5 1-63
+specs/025-english-wordform-dict-upgrade/plan.md
+  h_6465a203f88bd5 1-94
+specs/025-english-wordform-dict-upgrade/quickstart.md
+  h_6465a203f88bd5 1-39
+specs/025-english-wordform-dict-upgrade/research.md
+  h_6465a203f88bd5 1-78
+specs/025-english-wordform-dict-upgrade/spec.md
+  h_6465a203f88bd5 1-108
+specs/025-english-wordform-dict-upgrade/tasks.md
+  h_6465a203f88bd5 1-98
+tests/fastpath/EnglishWordListTest.cpp
+  h_6465a203f88bd5 3-4,6,93-181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "89e7640b56402527c5306d09c1f1b532bb182f16",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
