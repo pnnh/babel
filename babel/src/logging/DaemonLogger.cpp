@@ -3,11 +3,32 @@
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <vector>
 
 namespace babel::logging {
+namespace {
+
+/// 判定给定目录是否位于 macOS `.app` Bundle 内部（避免污染签名区域触发 CodeSign 失败）。
+bool isInsideMacOsAppBundle(const std::filesystem::path &dir) {
+  for (const auto &part : dir) {
+    const std::string seg = part.string();
+    if (seg.size() <= 4) {
+      continue;
+    }
+    const std::string suffix = seg.substr(seg.size() - 4);
+    if (std::equal(suffix.begin(), suffix.end(), ".app",
+                   [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
 
 void DaemonLogger::initialize(const std::string &logFilePath) {
   std::string targetPath = logFilePath;
@@ -40,7 +61,7 @@ void DaemonLogger::initialize(const std::string &logFilePath) {
     if (!explicitPath) {
       std::error_code cwdEc;
       const auto cwd = std::filesystem::current_path(cwdEc);
-      if (!cwdEc && !cwd.empty()) {
+      if (!cwdEc && !cwd.empty() && !isInsideMacOsAppBundle(cwd)) {
         const auto candidateLatest = cwd / "latest.log";
         try {
           // 工作目录下 latest.log：5 MB 单文件，保留 3 份历史轮转
