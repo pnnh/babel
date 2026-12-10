@@ -1,0 +1,14 @@
+babel/src/logging/DaemonLogger.cpp
+  h_6465a203f88bd5 6-7,13-31,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "96f4ff4072423b8d69933c99adb11204d3fb9c68",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
