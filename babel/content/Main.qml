@@ -492,18 +492,53 @@ QtObject {
                         }
                         Rectangle {
                             width: parent.width
-                            implicitHeight: Math.max(36, fastPreviewText.implicitHeight + 12)
+                            implicitHeight: fastPreviewColumn.implicitHeight + 16
                             color: "#1c1e22"
                             radius: 5
-                            Text {
-                                id: fastPreviewText
-                                anchors.fill: parent
+                            Column {
+                                id: fastPreviewColumn
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
                                 anchors.margins: 8
-                                wrapMode: Text.WordWrap
-                                color: "#8ab4f8"
-                                font.pixelSize: 14
-                                text: SessionController.rawInputSlotText.length > 0
-                                      ? SessionController.rawInputSlotText : "（等待输入…）"
+                                spacing: 6
+
+                                Text {
+                                    id: fastPreviewText
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    color: "#8ab4f8"
+                                    font.pixelSize: 14
+                                    text: SessionController.rawInputSlotText.length > 0
+                                          ? SessionController.rawInputSlotText : "（等待输入…）"
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 1
+                                    color: "#2e313a"
+                                    visible: SessionController.workbenchInputMode === "Sentence"
+                                             && SessionController.slowPathGlossPreviewText.length > 0
+                                }
+
+                                Flickable {
+                                    id: fastGlossFlickable
+                                    width: parent.width
+                                    height: Math.min(110, fastGlossText.implicitHeight)
+                                    contentHeight: fastGlossText.implicitHeight
+                                    clip: true
+                                    visible: SessionController.workbenchInputMode === "Sentence"
+                                             && SessionController.slowPathGlossPreviewText.length > 0
+                                    Text {
+                                        id: fastGlossText
+                                        width: fastGlossFlickable.width
+                                        wrapMode: Text.WordWrap
+                                        color: "#9aa3b2"
+                                        font.pixelSize: 12
+                                        font.family: "Menlo, Monaco, monospace"
+                                        text: SessionController.slowPathGlossPreviewText
+                                    }
+                                }
                             }
                         }
                     }
@@ -748,25 +783,6 @@ QtObject {
                                     workbenchInput.forceActiveFocus()
                                 }
                             }
-                        }
-                    }
-
-                    Rectangle {
-                        visible: SessionController.isLowTierTeachingModel
-                        width: parent.width
-                        implicitHeight: lowTierNote.implicitHeight + 12
-                        color: "#2b281c"
-                        border.color: "#6b5a2b"
-                        border.width: 1
-                        radius: 6
-                        Text {
-                            id: lowTierNote
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            wrapMode: Text.WordWrap
-                            color: "#f2cc60"
-                            font.pixelSize: 11
-                            text: "当前为 3B 轻量模型，切换 7B/14B 模型可获得更佳教学解析"
                         }
                     }
 

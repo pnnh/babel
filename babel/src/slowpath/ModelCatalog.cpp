@@ -75,11 +75,8 @@ std::vector<ModelDescriptor> ModelCatalog::scan() {
 
 ModelDescriptor::TierHint ModelCatalog::classifyTierByFileName(const QString &fileName) {
   const std::string lower = toLower(fileName.toStdString());
-  if (lower.find("3b") != std::string::npos || lower.find("3-b") != std::string::npos) {
-    return ModelDescriptor::TierHint::Low;
-  }
   if (lower.find("7b") != std::string::npos || lower.find("7-b") != std::string::npos) {
-    return ModelDescriptor::TierHint::Medium;
+    return ModelDescriptor::TierHint::Low;
   }
   if (lower.find("14b") != std::string::npos || lower.find("32b") != std::string::npos) {
     return ModelDescriptor::TierHint::High;
@@ -90,14 +87,12 @@ ModelDescriptor::TierHint ModelCatalog::classifyTierByFileName(const QString &fi
 std::chrono::milliseconds ModelCatalog::tierDebounceWindow(ModelDescriptor::TierHint tier) {
   switch (tier) {
     case ModelDescriptor::TierHint::Low:
-      return std::chrono::milliseconds(200);
-    case ModelDescriptor::TierHint::Medium:
       return std::chrono::milliseconds(500);
     case ModelDescriptor::TierHint::High:
       return std::chrono::milliseconds(800);
     case ModelDescriptor::TierHint::Unknown:
     default:
-      return std::chrono::milliseconds(200);
+      return std::chrono::milliseconds(500);
   }
 }
 
@@ -105,13 +100,6 @@ std::vector<RecommendedModelProfile> ModelCatalog::recommendedProfiles() {
   return {
       RecommendedModelProfile{
           RecommendedModelProfile::Tier::Low,
-          QStringLiteral("Qwen2.5-3B-Instruct"),
-          QStringLiteral("GGUF Q4_K_M"),
-          QStringLiteral("约 2GB"),
-          QStringLiteral("通用低配设备"),
-      },
-      RecommendedModelProfile{
-          RecommendedModelProfile::Tier::Medium,
           QStringLiteral("Qwen2.5-7B-Instruct"),
           QStringLiteral("GGUF Q4_K_M"),
           QStringLiteral("约 4.6GB"),

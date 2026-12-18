@@ -166,38 +166,8 @@ QString LlmEngine::generate(const QString &normalizedInput, bool includeLearning
     return {};
   }
 
-  static constexpr char kEnglishOnlySystemPrompt[] =
-      "你是一个中英混杂草稿转写与英文纠错助手。用户会输入中文、拼音或辅助码混杂草稿，或者存在拼写/语法/冠词/搭配问题的英文草稿。"
-      "你的唯一任务是将其改写为一条完整、自然、地道且语法正确的英文整句。"
-      "严格规则："
-      "1. 必须完整保留原句的全部主语、谓语、宾语、否定词、时态与核心语义，绝不允许删减主句或只输出局部名词短语。"
-      "2. 若原文包含英文，必须检查并修正全部语法与用词错误：包括冠词误用（紧接辅音音素词前误用 an 须改为 a，元音音素前误用 a 须改为 an）、主谓一致、时态、单复数、拼写、连字符、介词与多余大写。"
-      "3. 只输出这一条最终英文整句本身，不要输出中文，不要添加任何解释或前后缀。\n"
-      "示例：\n"
-      "输入：我 today不是很happy\n"
-      "输出：I'm not very happy today.\n"
-      "输入：没有吃饭也会饿为什么\n"
-      "输出：Why do I feel hungry even without eating?\n"
-      "输入：she want buy an book yesterday\n"
-      "输出：She wanted to buy a book yesterday.";
-
-  static constexpr char kEnglishWithZhGlossSystemPrompt[] =
-      "你是一个中英混杂草稿转写与英文纠错助手。用户会输入中文、拼音或辅助码混杂草稿，或者存在拼写/语法/冠词/搭配问题的英文草稿。"
-      "请严格按“完整英文整句<<<ZH_GLOSS>>>简短简体中文核对句”格式输出两段内容："
-      "1. 分隔符 <<<ZH_GLOSS>>> 之前：必须是一条完整、自然、地道且语法正确的英文整句，完整保留原句主语、谓语、宾语、否定与时态语义；若原文包含英文，必须修正冠词误用（紧接辅音音素词前误用 an 须改为 a，元音音素前误用 a 须改为 an）、主谓一致、时态、单复数、拼写、连字符、搭配与多余大写，绝不允许遗漏主句或退化为局部短语。"
-      "2. 紧接着原样输出分隔符 <<<ZH_GLOSS>>> 。"
-      "3. 分隔符之后：输出一句简短、自然的简体中文语义核对句，仅用于帮助用户确认英文输出是否忠实于原意。"
-      "4. 除上述两段与分隔符之外，禁止输出任何解释、标号或多余文字。\n"
-      "示例：\n"
-      "输入：我 today不是很happy\n"
-      "输出：I'm not very happy today.<<<ZH_GLOSS>>>我今天不是很高兴。\n"
-      "输入：没有吃饭也会饿为什么\n"
-      "输出：Why do I feel hungry even without eating?<<<ZH_GLOSS>>>为什么没吃饭还会觉得饿？\n"
-      "输入：she want buy an book yesterday\n"
-      "输出：She wanted to buy a book yesterday.<<<ZH_GLOSS>>>她昨天想买一本书。";
-
   const std::string effectiveSystemPrompt =
-      includeLearningTip ? std::string(kEnglishWithZhGlossSystemPrompt) : std::string(kEnglishOnlySystemPrompt);
+      buildSlowPathSystemPrompt(includeLearningTip, hasAmbiguityGlossBlock(normalizedInput));
   constexpr int kMaxOutputTokens = 256;
   constexpr int kMaxOutputTokensWithGloss = 360;
   const int effectiveMaxOutputTokens = includeLearningTip ? kMaxOutputTokensWithGloss : kMaxOutputTokens;
@@ -236,25 +206,15 @@ QString LlmEngine::generateTeachingTip(const QString &rawDraft, const QString &e
     return {};
   }
 
-  static constexpr char kTeachingSystemPrompt[] =
-      "你是一位简洁精准的英语写作教练。用户刚通过中英混杂输入获得了一条英文输出。\n"
-      "请直接用简体中文输出 2 到 3 条要点（总字数不超过 120 字），仅包含对本次输入真正适用的条目：\n"
-      "1. 【纠错原因】若原始输入包含英文拼写、冠词(a/an)、时态、单复数或搭配错误，简要说明为何修正；若原句全对则简短肯定并略过无谓挑错。\n"
-      "2. 【混输词汇】若原始输入包含拼音或中文过渡词，点出对应的地道英文词组或表达。\n"
-      "3. 【表达建议】给出一条最实用的句型或用词优化提示。\n"
-      "禁止使用 Markdown 代码块，禁止寒暄、禁止输出“好的”“希望有帮助”等废话。";
-
-  QString userPrompt = QStringLiteral("原始草稿：%1\n标准英文：%2").arg(rawDraft.trimmed(), englishOutput.trimmed());
-  if (!chineseGloss.trimmed().isEmpty()) {
-    userPrompt += QStringLiteral("\n中文语义：%1").arg(chineseGloss.trimmed());
-  }
+  const std::string teachingSystemPrompt = buildTeachingTipSystemPrompt();
+  const QString userPrompt = buildTeachingTipUserPrompt(rawDraft, englishOutput, chineseGloss);
 
   const auto genStart = std::chrono::steady_clock::now();
   spdlog::info("[TeachingTip] Generate start: english='{}'", englishOutput.toStdString());
 
   std::string result;
   constexpr int kMaxTeachingTokens = 160;
-  if (!runCompletionWithPrompt(m_model, m_ctx, kTeachingSystemPrompt, userPrompt.toStdString(),
+  if (!runCompletionWithPrompt(m_model, m_ctx, teachingSystemPrompt, userPrompt.toStdString(),
                                kMaxTeachingTokens, cancelFlag, "TeachingTip", result)) {
     return {};
   }

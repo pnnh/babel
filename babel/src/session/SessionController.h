@@ -26,6 +26,8 @@
 #include "babel/src/session/InputMode.h"
 #include "babel/src/session/OutputPreviewTypes.h"
 #include "babel/src/slowpath/ModelCatalog.h"
+#include "babel/src/slowpath/OpenAiCompatibleBackend.h"
+#include "babel/src/slowpath/SlowPathBackend.h"
 
 class QTimer;
 
@@ -71,6 +73,7 @@ class SessionController : public QObject {
   Q_PROPERTY(bool hasPreviousCandidatePage READ hasPreviousCandidatePage NOTIFY currentCandidatesChanged)
   Q_PROPERTY(bool hasNextCandidatePage READ hasNextCandidatePage NOTIFY currentCandidatesChanged)
   Q_PROPERTY(QString debugPreviewText READ debugPreviewText NOTIFY debugPreviewTextChanged)
+  Q_PROPERTY(QString slowPathGlossPreviewText READ slowPathGlossPreviewText NOTIFY slowPathGlossPreviewTextChanged)
   Q_PROPERTY(bool mainWindowVisible READ mainWindowVisible WRITE setMainWindowVisible NOTIFY mainWindowVisibleChanged)
   Q_PROPERTY(QString workbenchCommittedText READ workbenchCommittedText NOTIFY workbenchCommittedTextChanged)
   Q_PROPERTY(QStringList workbenchHistory READ workbenchHistory NOTIFY workbenchCommittedTextChanged)
@@ -97,10 +100,18 @@ class SessionController : public QObject {
   Q_PROPERTY(bool teachingTipVisible READ teachingTipVisible NOTIFY teachingTipStateChanged)
   Q_PROPERTY(QString teachingTipState READ teachingTipState NOTIFY teachingTipStateChanged)
   Q_PROPERTY(QString teachingTipText READ teachingTipText NOTIFY teachingTipTextChanged)
-  Q_PROPERTY(bool isLowTierTeachingModel READ isLowTierTeachingModel NOTIFY currentModelNameChanged)
   // 026-input-modes-and-reranker-upgrade：工作台独立输入模式（默认 Word，不跨重启持久化）
   Q_PROPERTY(QString workbenchInputMode READ workbenchInputMode WRITE setWorkbenchInputMode
                  NOTIFY workbenchInputModeChanged)
+  // 027-compact-gloss-and-openai-slowpath：慢流推理提供方与 OpenAI 兼容远端配置
+  Q_PROPERTY(QString slowPathProvider READ slowPathProvider WRITE setSlowPathProvider
+                 NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(QString remoteBaseUrl READ remoteBaseUrl NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(QString remoteModelName READ remoteModelName NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(QString remoteApiKey READ remoteApiKey NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(int remoteDebounceMs READ remoteDebounceMs NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(bool remoteDisableThinking READ remoteDisableThinking NOTIFY remoteSlowPathConfigChanged)
+  Q_PROPERTY(QString remoteLastError READ remoteLastError NOTIFY remoteLastErrorChanged)
 
  public:
   static constexpr int kImeCandidatePageSize = 5;
@@ -170,6 +181,8 @@ class SessionController : public QObject {
   /// 供测试初始化直连 `onSlowPathTriggered` 的防抖调度器（不启动后台定时器）。
   void enableSlowPathTriggering(int debounceWindowMs = 0);
   void setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine);
+  /// 027：注入任意 SlowPathBackend 替身（供 Mock/远端集成测试使用）。
+  void setSlowPathBackend(std::shared_ptr<babel::slowpath::SlowPathBackend> backend);
   using TeachingTipGeneratorFn = std::function<QString(const QString &, const QString &, const QString &,
                                                        const std::atomic<bool> *)>;
   /// 供测试注入按需教学提示生成替身（支持模拟异步延迟与协作取消）。
@@ -183,7 +196,16 @@ class SessionController : public QObject {
   bool teachingTipVisible() const { return m_teachingTipVisible; }
   QString teachingTipState() const;
   QString teachingTipText() const { return m_teachingTipText; }
-  bool isLowTierTeachingModel() const;
+
+  /// 027：慢流推理提供方切换与远端 OpenAI 兼容配置访问接口
+  QString slowPathProvider() const;
+  void setSlowPathProvider(const QString &provider);
+  QString remoteBaseUrl() const { return QString::fromStdString(m_remoteConfig.baseUrl); }
+  QString remoteModelName() const { return QString::fromStdString(m_remoteConfig.modelName); }
+  QString remoteApiKey() const { return QString::fromStdString(m_remoteConfig.apiKey); }
+  int remoteDebounceMs() const { return m_remoteConfig.debounceMs; }
+  bool remoteDisableThinking() const { return m_remoteConfig.disableThinking; }
+  QString remoteLastError() const { return m_remoteLastError; }
 
   std::shared_ptr<babel::fastpath::FastCorrector> fastCorrector() const { return m_fastCorrector; }
 
@@ -201,6 +223,7 @@ class SessionController : public QObject {
   bool hasPreviousCandidatePage() const;
   bool hasNextCandidatePage() const;
   QString debugPreviewText() const { return m_debugPreviewText; }
+  QString slowPathGlossPreviewText() const { return m_slowPathGlossPreviewText; }
 
   bool mainWindowVisible() const { return m_mainWindowVisible; }
   void setMainWindowVisible(bool visible);
@@ -263,6 +286,9 @@ class SessionController : public QObject {
   Q_INVOKABLE void toggleTeachingTip();
   /// 024-ui-redesign-and-teaching-panel：收起教学提示面板（生成中则中止后台任务）。
   Q_INVOKABLE void closeTeachingTip();
+  /// 027-compact-gloss-and-openai-slowpath：应用并持久化远端 OpenAI 兼容配置。
+  Q_INVOKABLE void applyRemoteSlowPathConfig(const QString &baseUrl, const QString &modelName, const QString &apiKey,
+                                             int debounceMs, bool disableThinking);
 
   /// 周期性检查 DebounceScheduler 是否应触发慢流生成（由 bootstrapPlatformDefaults()
   /// 启动的轮询定时器驱动，默认构造不自动启动）。
@@ -297,6 +323,8 @@ class SessionController : public QObject {
   void currentCandidatesChanged();
   /// 调试预览文本（原文叠加手动纠偏）变更时发出
   void debugPreviewTextChanged();
+  /// 整句模式发往慢流的紧凑歧义词参考预览变更时发出（仅调试展示，不影响上屏）
+  void slowPathGlossPreviewTextChanged();
   /// 保留兼容信号（011 非破坏性选词不再修改原始输入框文本）
   void candidateReplacementReady(const QString &newText, int newCursorPosition);
   /// 主窗口可见性变化或 Dock 激活请求前置时发出
@@ -317,6 +345,9 @@ class SessionController : public QObject {
   /// 026-input-modes-and-reranker-upgrade：工作台输入模式变化或模式切换提交需清空工作台输入槽时发出
   void workbenchInputModeChanged();
   void workbenchInputClearRequested();
+  /// 027-compact-gloss-and-openai-slowpath：慢流推理提供方/远端配置/错误状态变更
+  void remoteSlowPathConfigChanged();
+  void remoteLastErrorChanged();
 
  private:
   static std::string normalizeClientAppId(const std::string &clientAppId);
@@ -341,6 +372,10 @@ class SessionController : public QObject {
   void refreshNormalizedAndSlowPath(InputMode activeMode);
   void loadInputSchemeSettings();
   void saveInputSchemeSettings() const;
+  void loadSlowPathSettings();
+  void saveSlowPathSettings() const;
+  std::shared_ptr<babel::slowpath::SlowPathBackend> activeSlowPathBackend() const;
+  void recomputeSlowPathAvailabilityAndDebounce();
   void ensureAuxiliarySchemeDataLoaded();
   void applyInputSchemeOptionsToCorrector();
   babel::ipc::KeyDownResponsePayload buildImePreeditResponse() const;
@@ -387,6 +422,11 @@ class SessionController : public QObject {
   // shared_ptr，使 onSlowPathTriggered() 后台线程按值捕获的拷贝可延长旧实例
   // 生命周期至"在飞"调用结束，避免 switchModel() 热切换时发生 use-after-free。
   std::shared_ptr<babel::slowpath::LlmEngine> m_llmEngine;
+  std::shared_ptr<babel::slowpath::OpenAiCompatibleBackend> m_remoteBackend;
+  std::shared_ptr<babel::slowpath::SlowPathBackend> m_customSlowPathBackend;
+  babel::slowpath::SlowPathProvider m_slowPathProvider = babel::slowpath::SlowPathProvider::Local;
+  babel::slowpath::RemoteSlowPathConfig m_remoteConfig;
+  QString m_remoteLastError;
   std::unique_ptr<babel::inject::ClipboardWriter> m_clipboardWriter;
   QTimer *m_pollTimer = nullptr;
 
@@ -406,6 +446,7 @@ class SessionController : public QObject {
   std::vector<QString> m_overrideTokens;
   std::vector<QString> m_manualOverrides;
   QString m_debugPreviewText;
+  QString m_slowPathGlossPreviewText;
   int m_candidatePageIndex = 0;
   bool m_candidatesDismissedByEsc = false;
   QString m_lastCandidateText;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <system_error>
@@ -106,47 +107,6 @@ babel::fastpath::EnglishWordList loadProductionCommonEnglishWords() {
 /// engine-learning-tip-contract.md 三）：`generate(includeLearningTip=true)`
 /// 组合输出的解析结果——标准中文译写结果 + 学习提示（若有）+ 是否成功解析出
 /// 有效学习提示。
-struct ParsedLearningTipOutput {
-  QString standardOutput;
-  QString learningTip;
-  bool learningTipPresent = false;
-};
-
-/// 按 `babel::slowpath::LlmEngine::kLearningTipSeparator` 解析
-/// `generate(includeLearningTip=true)` 的组合输出（data-model.md 三.5 算法）：
-/// 纯字符串处理，不依赖 `LlmEngine`/`SessionController` 任何私有状态，线程
-/// 安全，仅在 `wantLearningTip == true` 时调用。
-ParsedLearningTipOutput parseLearningTipOutput(const QString &raw) {
-  ParsedLearningTipOutput parsed;
-  const QString separator = QString::fromUtf8(babel::slowpath::LlmEngine::kLearningTipSeparator);
-  const int idx = raw.indexOf(separator);
-  if (idx < 0) {
-    // 未找到分隔符（FR-004：判定为无法产出有效建议）。
-    parsed.standardOutput = raw;
-    parsed.learningTipPresent = false;
-    return parsed;
-  }
-
-  const QString candidateStandard = raw.left(idx).trimmed();
-  const QString candidateTip = raw.mid(idx + separator.length()).trimmed();
-  if (candidateStandard.isEmpty()) {
-    // 畸形输出兜底：分隔符之前的标准中文译写结果为空，整段原文兜底展示，避免
-    // 核心译文功能因格式异常而显示为空。
-    parsed.standardOutput = raw;
-    parsed.learningTipPresent = false;
-    return parsed;
-  }
-
-  parsed.standardOutput = candidateStandard;
-  if (!candidateTip.isEmpty()) {
-    parsed.learningTip = candidateTip;
-    parsed.learningTipPresent = true;
-  } else {
-    parsed.learningTipPresent = false;
-  }
-  return parsed;
-}
-
 babel::fastpath::ContextWindow buildContextWindow(const babel::fastpath::PinyinLattice &lattice,
                                                   int tokenIndex) {
   babel::fastpath::ContextWindow ctx;
@@ -279,6 +239,7 @@ void SessionController::bootstrapPlatformDefaults() {
   m_schemeSettingsPersistenceEnabled = true;
   m_useProductionSchemePaths = true;
   loadInputSchemeSettings();
+  loadSlowPathSettings();
   ensureAuxiliarySchemeDataLoaded();
 
   babel::fastpath::FastCorrectorOptions fastOpts;
@@ -304,23 +265,17 @@ void SessionController::bootstrapPlatformDefaults() {
   emit neuralRerankerStateChanged();
 
   const auto defaultModelPath = babel::slowpath::ModelPaths::resolveModelFilePath();
-  const auto defaultModelFileName = QString::fromStdString(defaultModelPath.filename().string());
-  const auto defaultTier = babel::slowpath::ModelCatalog::classifyTierByFileName(defaultModelFileName);
   auto llmEngine = std::make_shared<babel::slowpath::LlmEngine>(defaultModelPath);
-  m_modelAvailable = llmEngine->modelAvailable();
   m_llmEngine = std::move(llmEngine);
+  m_remoteBackend = std::make_shared<babel::slowpath::OpenAiCompatibleBackend>(m_remoteConfig);
   m_modelRuntimeState.currentModelPath = defaultModelPath;
-  if (m_modelAvailable) {
+  if (m_llmEngine->modelAvailable()) {
     m_modelRuntimeState.fallbackHistory.push_back(defaultModelPath);
   }
-  emit modelAvailableChanged();
 
-  // 防抖窗口按当前模型档位动态确定（FR-010/FR-011，contracts/debounce-tier-
-  // window-internal-contract.md 四"启动调用点"）：默认低配模型恒为 Low/200ms，
-  // 与 001/002 既有体验一致；复用 ModelCatalog 分档逻辑，不新增平行判断机制。
-  const auto defaultDebounceWindow = babel::slowpath::ModelCatalog::tierDebounceWindow(defaultTier);
   m_debounceScheduler = std::make_unique<babel::slowpath::DebounceScheduler>(
-      defaultDebounceWindow, [this](const QString &snapshot) { onSlowPathTriggered(snapshot); });
+      std::chrono::milliseconds(500), [this](const QString &snapshot) { onSlowPathTriggered(snapshot); });
+  recomputeSlowPathAvailabilityAndDebounce();
 
   m_clipboardWriter = std::make_unique<babel::inject::ClipboardWriter>();
   m_pollTimer->start();
@@ -404,9 +359,106 @@ void SessionController::setSchemeSettingsFilePath(const QString &iniFilePath) {
   m_schemeSettingsFilePath = iniFilePath;
   m_schemeSettingsPersistenceEnabled = true;
   loadInputSchemeSettings();
+  loadSlowPathSettings();
   ensureAuxiliarySchemeDataLoaded();
   applyInputSchemeOptionsToCorrector();
+  recomputeSlowPathAvailabilityAndDebounce();
   emit inputSchemesChanged();
+  emit remoteSlowPathConfigChanged();
+}
+
+void SessionController::loadSlowPathSettings() {
+  auto loadFrom = [&](QSettings &settings) {
+    settings.beginGroup(QStringLiteral("slowPath"));
+    m_slowPathProvider = babel::slowpath::stringToSlowPathProvider(
+        settings.value(QStringLiteral("provider"), QStringLiteral("Local")).toString());
+    m_remoteConfig.baseUrl = settings.value(QStringLiteral("remoteBaseUrl")).toString().trimmed().toStdString();
+    m_remoteConfig.modelName = settings.value(QStringLiteral("remoteModelName")).toString().trimmed().toStdString();
+    m_remoteConfig.apiKey = settings.value(QStringLiteral("remoteApiKey")).toString().trimmed().toStdString();
+    m_remoteConfig.debounceMs =
+        std::clamp(settings.value(QStringLiteral("remoteDebounceMs"), 600).toInt(), 100, 2000);
+    m_remoteConfig.disableThinking = settings.value(QStringLiteral("remoteDisableThinking"), true).toBool();
+    settings.endGroup();
+  };
+
+  if (m_schemeSettingsFilePath.isEmpty()) {
+    QSettings settings(QStringLiteral("Babel"), QStringLiteral("Babel"));
+    loadFrom(settings);
+  } else {
+    QSettings settings(m_schemeSettingsFilePath, QSettings::IniFormat);
+    loadFrom(settings);
+  }
+
+  // 环境变量覆盖仅生效于运行时内存，不覆写磁盘配置
+  if (const char *envUrl = std::getenv("BABEL_REMOTE_BASE_URL"); envUrl && envUrl[0] != '\0') {
+    m_remoteConfig.baseUrl = envUrl;
+  }
+  if (const char *envModel = std::getenv("BABEL_REMOTE_MODEL"); envModel && envModel[0] != '\0') {
+    m_remoteConfig.modelName = envModel;
+  }
+  if (const char *envKey = std::getenv("BABEL_REMOTE_API_KEY"); envKey && envKey[0] != '\0') {
+    m_remoteConfig.apiKey = envKey;
+  }
+
+  if (!m_remoteBackend) {
+    m_remoteBackend = std::make_shared<babel::slowpath::OpenAiCompatibleBackend>(m_remoteConfig);
+  } else {
+    m_remoteBackend->updateConfig(m_remoteConfig);
+  }
+}
+
+void SessionController::saveSlowPathSettings() const {
+  if (!m_schemeSettingsPersistenceEnabled) {
+    return;
+  }
+  auto writeTo = [&](QSettings &settings) {
+    settings.beginGroup(QStringLiteral("slowPath"));
+    settings.setValue(QStringLiteral("provider"), babel::slowpath::slowPathProviderToString(m_slowPathProvider));
+    settings.setValue(QStringLiteral("remoteBaseUrl"), QString::fromStdString(m_remoteConfig.baseUrl));
+    settings.setValue(QStringLiteral("remoteModelName"), QString::fromStdString(m_remoteConfig.modelName));
+    settings.setValue(QStringLiteral("remoteApiKey"), QString::fromStdString(m_remoteConfig.apiKey));
+    settings.setValue(QStringLiteral("remoteDebounceMs"), m_remoteConfig.debounceMs);
+    settings.setValue(QStringLiteral("remoteDisableThinking"), m_remoteConfig.disableThinking);
+    settings.endGroup();
+    settings.sync();
+  };
+
+  if (m_schemeSettingsFilePath.isEmpty()) {
+    QSettings settings(QStringLiteral("Babel"), QStringLiteral("Babel"));
+    writeTo(settings);
+  } else {
+    QSettings settings(m_schemeSettingsFilePath, QSettings::IniFormat);
+    writeTo(settings);
+  }
+}
+
+std::shared_ptr<babel::slowpath::SlowPathBackend> SessionController::activeSlowPathBackend() const {
+  if (m_customSlowPathBackend) {
+    return m_customSlowPathBackend;
+  }
+  if (m_slowPathProvider == babel::slowpath::SlowPathProvider::Remote) {
+    return m_remoteBackend;
+  }
+  return m_llmEngine;
+}
+
+void SessionController::recomputeSlowPathAvailabilityAndDebounce() {
+  const auto backend = activeSlowPathBackend();
+  const bool nextAvailable = backend && backend->isAvailable();
+  if (m_modelAvailable != nextAvailable) {
+    m_modelAvailable = nextAvailable;
+    emit modelAvailableChanged();
+  }
+  if (m_debounceScheduler) {
+    if (m_slowPathProvider == babel::slowpath::SlowPathProvider::Remote) {
+      m_debounceScheduler->setDebounceWindow(
+          std::chrono::milliseconds(std::clamp(m_remoteConfig.debounceMs, 100, 2000)));
+    } else if (!m_modelRuntimeState.currentModelPath.empty()) {
+      const auto fileName = QString::fromStdString(m_modelRuntimeState.currentModelPath.filename().string());
+      const auto tier = babel::slowpath::ModelCatalog::classifyTierByFileName(fileName);
+      m_debounceScheduler->setDebounceWindow(babel::slowpath::ModelCatalog::tierDebounceWindow(tier));
+    }
+  }
 }
 
 void SessionController::loadInputSchemeSettings() {
@@ -583,8 +635,15 @@ void SessionController::enableSlowPathTriggering(int debounceWindowMs) {
 }
 
 void SessionController::setLlmEngine(std::shared_ptr<babel::slowpath::LlmEngine> engine) {
-  m_modelAvailable = engine && engine->modelAvailable();
+  m_customSlowPathBackend.reset();
   m_llmEngine = std::move(engine);
+  recomputeSlowPathAvailabilityAndDebounce();
+  emit modelAvailableChanged();
+}
+
+void SessionController::setSlowPathBackend(std::shared_ptr<babel::slowpath::SlowPathBackend> backend) {
+  m_customSlowPathBackend = std::move(backend);
+  recomputeSlowPathAvailabilityAndDebounce();
   emit modelAvailableChanged();
 }
 
@@ -634,9 +693,57 @@ QString SessionController::teachingTipState() const {
   return QStringLiteral("Idle");
 }
 
-bool SessionController::isLowTierTeachingModel() const {
-  return babel::slowpath::ModelCatalog::classifyTierByFileName(currentModelName()) ==
-         babel::slowpath::ModelDescriptor::TierHint::Low;
+QString SessionController::slowPathProvider() const {
+  return babel::slowpath::slowPathProviderToString(m_slowPathProvider);
+}
+
+void SessionController::setSlowPathProvider(const QString &provider) {
+  const auto next = babel::slowpath::stringToSlowPathProvider(provider);
+  if (m_slowPathProvider == next) {
+    return;
+  }
+  m_slowPathProvider = next;
+  if (!m_remoteBackend) {
+    m_remoteBackend = std::make_shared<babel::slowpath::OpenAiCompatibleBackend>(m_remoteConfig);
+  }
+  cancelInFlightSlowPath();
+  invalidateTeachingTip();
+  m_lastSlowPathInput.clear();
+  if (m_debounceScheduler) {
+    m_debounceScheduler->reset();
+  }
+  saveSlowPathSettings();
+  recomputeSlowPathAvailabilityAndDebounce();
+  emit remoteSlowPathConfigChanged();
+  emit currentModelNameChanged();
+}
+
+void SessionController::applyRemoteSlowPathConfig(const QString &baseUrl, const QString &modelName,
+                                                  const QString &apiKey, int debounceMs, bool disableThinking) {
+  m_remoteConfig.baseUrl = baseUrl.trimmed().toStdString();
+  m_remoteConfig.modelName = modelName.trimmed().toStdString();
+  m_remoteConfig.apiKey = apiKey.trimmed().toStdString();
+  m_remoteConfig.debounceMs = std::clamp(debounceMs, 100, 2000);
+  m_remoteConfig.disableThinking = disableThinking;
+  if (!m_remoteBackend) {
+    m_remoteBackend = std::make_shared<babel::slowpath::OpenAiCompatibleBackend>(m_remoteConfig);
+  } else {
+    m_remoteBackend->updateConfig(m_remoteConfig);
+  }
+  if (!m_remoteLastError.isEmpty()) {
+    m_remoteLastError.clear();
+    emit remoteLastErrorChanged();
+  }
+  cancelInFlightSlowPath();
+  invalidateTeachingTip();
+  m_lastSlowPathInput.clear();
+  if (m_debounceScheduler) {
+    m_debounceScheduler->reset();
+  }
+  saveSlowPathSettings();
+  recomputeSlowPathAvailabilityAndDebounce();
+  emit remoteSlowPathConfigChanged();
+  emit currentModelNameChanged();
 }
 
 void SessionController::setClipboardWriter(std::unique_ptr<babel::inject::ClipboardWriter> writer) {
@@ -644,6 +751,9 @@ void SessionController::setClipboardWriter(std::unique_ptr<babel::inject::Clipbo
 }
 
 QString SessionController::currentModelName() const {
+  if (m_slowPathProvider == babel::slowpath::SlowPathProvider::Remote) {
+    return QString::fromStdString(m_remoteConfig.modelName);
+  }
   if (m_modelRuntimeState.currentModelPath.empty()) {
     return QString();
   }
@@ -661,9 +771,6 @@ QVariantList SessionController::availableModels() const {
     switch (descriptor.tierHint) {
       case babel::slowpath::ModelDescriptor::TierHint::Low:
         tierStr = QStringLiteral("Low");
-        break;
-      case babel::slowpath::ModelDescriptor::TierHint::Medium:
-        tierStr = QStringLiteral("Medium");
         break;
       case babel::slowpath::ModelDescriptor::TierHint::High:
         tierStr = QStringLiteral("High");
@@ -696,9 +803,6 @@ QVariantList SessionController::recommendedProfilesVariant() const {
     switch (profile.tier) {
       case babel::slowpath::RecommendedModelProfile::Tier::Low:
         tierStr = QStringLiteral("Low");
-        break;
-      case babel::slowpath::RecommendedModelProfile::Tier::Medium:
-        tierStr = QStringLiteral("Medium");
         break;
       case babel::slowpath::RecommendedModelProfile::Tier::High:
         tierStr = QStringLiteral("High");
@@ -812,7 +916,9 @@ void SessionController::applyModelSwitchResult(std::shared_ptr<babel::slowpath::
                                                 const std::filesystem::path &finalModelPath,
                                                 const QString &noticeText) {
   m_llmEngine = std::move(engine);
-  m_modelAvailable = success;
+  if (m_slowPathProvider == babel::slowpath::SlowPathProvider::Local) {
+    m_modelAvailable = success;
+  }
   if (success) {
     m_modelRuntimeState.currentModelPath = finalModelPath;
     m_lastSlowPathInput.clear();
@@ -825,16 +931,7 @@ void SessionController::applyModelSwitchResult(std::shared_ptr<babel::slowpath::
     if (std::find(history.begin(), history.end(), finalModelPath) == history.end()) {
       m_modelRuntimeState.fallbackHistory.push_back(finalModelPath);
     }
-    // 热切换完成调用点（contracts/debounce-tier-window-internal-contract.md
-    // 四）：按新模型所属档位同步调整防抖窗口时长；success == false 分支 MUST
-    // NOT 调用该流程。测试（如 SwitchModelToValidModelUpdatesStateAndEmits-
-    // Completion）经 setLlmEngine() 直接构造 SessionController 且未调用
-    // setDebounceScheduler()，此时 m_debounceScheduler 为 nullptr，须守卫。
-    if (m_debounceScheduler) {
-      const auto finalModelFileName = QString::fromStdString(finalModelPath.filename().string());
-      const auto tier = babel::slowpath::ModelCatalog::classifyTierByFileName(finalModelFileName);
-      m_debounceScheduler->setDebounceWindow(babel::slowpath::ModelCatalog::tierDebounceWindow(tier));
-    }
+    recomputeSlowPathAvailabilityAndDebounce();
   }
   m_modelRuntimeState.lastFallbackNotice = noticeText;
   m_modelRuntimeState.isSwitching = false;
@@ -884,6 +981,7 @@ void SessionController::resetSessionData(bool clearWorkbenchRollingContext) {
   m_overrideTokens.clear();
   m_manualOverrides.clear();
   m_debugPreviewText.clear();
+  m_slowPathGlossPreviewText.clear();
   m_candidatePageIndex = 0;
   m_candidatesDismissedByEsc = false;
   m_lastCandidateText.clear();
@@ -893,6 +991,7 @@ void SessionController::resetSessionData(bool clearWorkbenchRollingContext) {
   clearImeBuffersOnly();
   emit rawInputSlotTextChanged();
   emit debugPreviewTextChanged();
+  emit slowPathGlossPreviewTextChanged();
   emit currentCandidatesChanged();
   emit outputPreviewTextChanged();
   emit outputPreviewStateChanged();
@@ -966,6 +1065,10 @@ void SessionController::refreshNormalizedAndSlowPath(InputMode activeMode) {
   emit currentCandidatesChanged();
 
   if (text.isEmpty() || activeMode != InputMode::Sentence) {
+    if (!m_slowPathGlossPreviewText.isEmpty()) {
+      m_slowPathGlossPreviewText.clear();
+      emit slowPathGlossPreviewTextChanged();
+    }
     m_lastSlowPathInput.clear();
     cancelInFlightSlowPath();
     invalidateTeachingTip();
@@ -982,7 +1085,21 @@ void SessionController::refreshNormalizedAndSlowPath(InputMode activeMode) {
     return;
   }
 
-  const QString slowPathInput = m_fastCorrector ? m_normalizedCandidate.content : text;
+  const babel::fastpath::SlowPathPromptInput promptInput =
+      m_fastCorrector ? lattice.toSlowPathPromptInput() : babel::fastpath::SlowPathPromptInput{};
+  const QString slowPathInput = m_fastCorrector ? promptInput.formatForSlowPath() : text;
+  QString nextGlossPreview;
+  if (m_fastCorrector && !promptInput.glosses.empty()) {
+    const QString marker = QStringLiteral("歧义词参考：");
+    const qsizetype markerIdx = slowPathInput.indexOf(marker);
+    if (markerIdx >= 0) {
+      nextGlossPreview = slowPathInput.mid(markerIdx).trimmed();
+    }
+  }
+  if (m_slowPathGlossPreviewText != nextGlossPreview) {
+    m_slowPathGlossPreviewText = std::move(nextGlossPreview);
+    emit slowPathGlossPreviewTextChanged();
+  }
   const bool slowPathInputChanged = (slowPathInput != m_lastSlowPathInput);
   if (slowPathInputChanged) {
     invalidateTeachingTip();
@@ -1016,7 +1133,8 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
       m_debounceScheduler->reset();
     }
     const bool hadState = !m_rawDraft.content.isEmpty() || !m_normalizedCandidate.content.isEmpty() ||
-                          !m_debugPreviewText.isEmpty() || !m_outputPreview.content.isEmpty() ||
+                          !m_debugPreviewText.isEmpty() || !m_slowPathGlossPreviewText.isEmpty() ||
+                          !m_outputPreview.content.isEmpty() ||
                           !m_normalizedCandidate.lattice.cells.empty();
     m_rawDraft = RawDraftText{};
     m_normalizedCandidate = NormalizedCandidateText{};
@@ -1026,6 +1144,7 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
     m_overrideTokens.clear();
     m_manualOverrides.clear();
     m_debugPreviewText.clear();
+    m_slowPathGlossPreviewText.clear();
     m_candidatePageIndex = 0;
     m_candidatesDismissedByEsc = false;
     m_lastCandidateText.clear();
@@ -1035,6 +1154,7 @@ void SessionController::submitKeystrokesInternal(const QString &text, int cursor
     if (hadState) {
       emit rawInputSlotTextChanged();
       emit debugPreviewTextChanged();
+      emit slowPathGlossPreviewTextChanged();
       emit currentCandidatesChanged();
       emit outputPreviewTextChanged();
       emit outputPreviewStateChanged();
@@ -1373,7 +1493,8 @@ void SessionController::toggleTeachingTip() {
     return;
   }
 
-  if (!m_teachingGeneratorOverride && (!m_llmEngine || !m_llmEngine->modelAvailable())) {
+  const auto backend = activeSlowPathBackend();
+  if (!m_teachingGeneratorOverride && (!backend || !backend->isAvailable())) {
     return;
   }
 
@@ -1390,23 +1511,27 @@ void SessionController::toggleTeachingTip() {
   }
   emit teachingTipStateChanged();
 
-  std::shared_ptr<babel::slowpath::LlmEngine> engine = m_llmEngine;
   TeachingTipGeneratorFn generatorFn = m_teachingGeneratorOverride;
   QPointer<SessionController> self(this);
 
-  std::thread([self, engine, generatorFn, rawDraft, englishOutput, chineseGloss, cacheKey, cancelFlag,
+  std::thread([self, backend, generatorFn, rawDraft, englishOutput, chineseGloss, cacheKey, cancelFlag,
                generationSeq]() {
     const QString tipText =
         generatorFn ? generatorFn(rawDraft, englishOutput, chineseGloss, cancelFlag.get())
-                    : engine->generateTeachingTip(rawDraft, englishOutput, chineseGloss, cancelFlag.get());
+                    : backend->generateTeachingTip(rawDraft, englishOutput, chineseGloss, cancelFlag.get());
+    const QString backendErr = backend ? backend->lastErrorText() : QString();
     if (!self) {
       return;
     }
     QMetaObject::invokeMethod(
         self.data(),
-        [self, tipText, cacheKey, cancelFlag, generationSeq]() {
+        [self, tipText, backendErr, cacheKey, cancelFlag, generationSeq]() {
           if (!self) {
             return;
+          }
+          if (self->m_remoteLastError != backendErr) {
+            self->m_remoteLastError = backendErr;
+            emit self->remoteLastErrorChanged();
           }
           const bool discarded = cancelFlag->load(std::memory_order_acquire) ||
                                  (generationSeq != self->m_teachingGenerationSeq) ||
@@ -1487,52 +1612,55 @@ void SessionController::onSlowPathTriggered(const QString &inputSnapshot) {
   m_outputPreview.requestedAt = std::chrono::system_clock::now();
   emit outputPreviewStateChanged();
 
-  if (!m_modelAvailable || !m_llmEngine) {
-    // 不应到达（modelAvailable=false 时不驱动慢流，见 bootstrapPlatformDefaults()/
-    // submitKeystrokes() 的 m_modelAvailable 判定），此处仅作防御性处理。
+  const auto backend = activeSlowPathBackend();
+  if (!m_modelAvailable || !backend || !backend->isAvailable()) {
     if (m_debounceScheduler) {
       m_debounceScheduler->markGenerationComplete();
     }
     return;
   }
 
-  // 在后台线程执行推理，避免阻塞 UI 线程；结果通过 QueuedConnection 回传主线程，
-  // 并以 QPointer 守护 SessionController 可能已被销毁（如浮窗已关闭/应用退出）的情况。
-  // 002-lattice-dict-model-switch（research.md §8）：按值捕获 shared_ptr 拷贝
-  // （而非裸指针），使该 LlmEngine 实例的生命周期由"是否仍有引用持有"决定，
-  // 避免 switchModel() 热切换时旧实例被提前析构导致 use-after-free。
-  std::shared_ptr<babel::slowpath::LlmEngine> engine = m_llmEngine;
   QPointer<SessionController> self(this);
 
-  // 023-english-primary-slowpath：所有可用模型档位（Low 3B / Medium 7B / High 14B）均受
-  // `m_learningTipEnabled` 控制，默认开启英文主输出 + 简短简体中文语义核对句。
   const bool wantLearningTip = m_learningTipEnabled;
+  const QString fallbackDraft =
+      !m_normalizedCandidate.content.trimmed().isEmpty() ? m_normalizedCandidate.content.trimmed()
+                                                         : m_rawDraft.content.trimmed();
   cancelInFlightSlowPath();
   auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
   m_activeSlowPathCancel = cancelFlag;
   const std::uint64_t generationSeq = m_slowPathGenerationSeq;
 
-  std::thread([self, engine, inputSnapshot, wantLearningTip, cancelFlag, generationSeq]() {
-    const QString generated = engine->generate(inputSnapshot, wantLearningTip, cancelFlag.get());
+  std::thread([self, backend, inputSnapshot, wantLearningTip, fallbackDraft, cancelFlag, generationSeq]() {
+    const QString generated = backend->generate(inputSnapshot, wantLearningTip, cancelFlag.get());
+    const QString backendErr = backend ? backend->lastErrorText() : QString();
     if (!self) {
       return;
     }
-    // wantLearningTip 为 true 时按 `<<<ZH_GLOSS>>>` 切分英文主输出与中文核对句；
-    // 若已取消则主线程回调直接丢弃，仅归位调度器在飞标志防止死锁。
     QString standardOutput = generated;
     QString learningTip;
     bool learningTipPresent = false;
-    if (wantLearningTip && !cancelFlag->load(std::memory_order_acquire)) {
-      const ParsedLearningTipOutput parsed = parseLearningTipOutput(generated);
-      standardOutput = parsed.standardOutput;
-      learningTip = parsed.learningTip;
-      learningTipPresent = parsed.learningTipPresent;
+    if (!cancelFlag->load(std::memory_order_acquire) && !generated.isEmpty()) {
+      const babel::slowpath::SanitizedSlowPathOutput sanitized =
+          babel::slowpath::sanitizeSlowPathOutput(generated, wantLearningTip, fallbackDraft);
+      standardOutput = sanitized.englishOutput;
+      learningTip = sanitized.chineseGloss;
+      learningTipPresent = sanitized.chineseGlossPresent;
+      if (sanitized.sanitized) {
+        spdlog::warn("[SlowPathSanitizer] Filtered extraneous model output (rejected={}): dropped='{}' -> kept='{}'",
+                     sanitized.rejectedAsMetaCommentary, sanitized.droppedDiagnostic.toStdString(),
+                     standardOutput.toStdString());
+      }
     }
     QMetaObject::invokeMethod(
         self.data(),
-        [self, standardOutput, learningTip, learningTipPresent, cancelFlag, generationSeq]() {
+        [self, standardOutput, learningTip, learningTipPresent, backendErr, cancelFlag, generationSeq]() {
           if (!self) {
             return;
+          }
+          if (self->m_remoteLastError != backendErr) {
+            self->m_remoteLastError = backendErr;
+            emit self->remoteLastErrorChanged();
           }
           if (self->m_debounceScheduler) {
             self->m_debounceScheduler->markGenerationComplete();
@@ -1677,6 +1805,7 @@ void SessionController::clearImeWordCompositionKeepRollingContext() {
     m_overrideTokens.clear();
     m_manualOverrides.clear();
     m_debugPreviewText.clear();
+    m_slowPathGlossPreviewText.clear();
     m_candidatePageIndex = 0;
     m_candidatesDismissedByEsc = false;
     m_lastCandidateText.clear();
@@ -1685,6 +1814,7 @@ void SessionController::clearImeWordCompositionKeepRollingContext() {
     m_lastSlowPathInput.clear();
     emit rawInputSlotTextChanged();
     emit debugPreviewTextChanged();
+    emit slowPathGlossPreviewTextChanged();
     emit currentCandidatesChanged();
     emit outputPreviewTextChanged();
     emit outputPreviewStateChanged();
@@ -1742,11 +1872,7 @@ babel::ipc::KeyDownResponsePayload SessionController::buildImePreeditResponse() 
     resp.teachingState = teachingTipState().toStdString();
     resp.teachingVisible = m_teachingTipVisible;
     if (m_teachingTipState == TeachingTipState::Ready && !m_teachingTipText.isEmpty()) {
-      QString imeTip = m_teachingTipText;
-      if (isLowTierTeachingModel()) {
-        imeTip += QStringLiteral("\n（当前为 3B 轻量模型，切换 7B/14B 模型可获得更佳教学解析）");
-      }
-      resp.teachingTip = imeTip.toStdString();
+      resp.teachingTip = m_teachingTipText.toStdString();
     }
   } else {
     resp.previewState = "Idle";

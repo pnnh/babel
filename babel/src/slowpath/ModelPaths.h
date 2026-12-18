@@ -11,13 +11,12 @@ namespace babel::slowpath {
 /// 用户将其下载放置于 `~/.local/models/`，或通过环境变量自定义覆盖。
 class ModelPaths {
  public:
-  static constexpr const char *kLowSlowPathModelFileName = "qwen2.5-3b-instruct-q4_k_m.gguf";
-  static constexpr const char *kMediumSlowPathModelFileName = "qwen2.5-7b-instruct-q4_k_m.gguf";
+  static constexpr const char *kLowSlowPathModelFileName = "qwen2.5-7b-instruct-q4_k_m.gguf";
   static constexpr const char *kHighSlowPathModelFileName = "qwen2.5-14b-instruct-q4_k_m.gguf";
   static constexpr const char *kRerankerModelFileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
   static constexpr const char *kLegacyRerankerModelFileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
 
-  /// 慢流整句生成允许切换的硬编码 Qwen2.5 模型白名单（Low → Medium → High）。
+  /// 慢流整句生成允许切换的硬编码 Qwen2.5 模型白名单（Low -> High）。
   static const std::vector<std::string> &supportedSlowPathModelFileNames();
   /// 约定本地模型目录：标准用户数据目录（~/.local/models）
   static std::filesystem::path conventionalModelDirectory();
@@ -27,10 +26,9 @@ class ModelPaths {
 
   /// 解析最终生效的慢流模型文件路径，按优先级：
   /// 1. 环境变量 BABEL_MODEL_PATH（若设定且非空）
-  /// 2. 约定默认路径 conventionalModelFilePath()（7B 中配模型，若文件物理存在）
-  /// 3. 回退约定路径 conventionalModelDirectory() / 3B 低配模型（若文件物理存在）
-  /// 4. 历史 AppDataLocation 路径（7B 后 3B，若物理存在则兼容并输出警告提示）
-  /// 5. 默认返回 conventionalModelFilePath()
+  /// 2. 约定默认路径 conventionalModelFilePath()（7B 低档默认模型，若文件物理存在）
+  /// 3. 历史 AppDataLocation 路径（7B，若物理存在则兼容并输出警告提示）
+  /// 4. 默认返回 conventionalModelFilePath()
   static std::filesystem::path resolveModelFilePath();
 
   /// 016/026-neural-context-reranker：独立轻量上下文重排模型约定文件路径

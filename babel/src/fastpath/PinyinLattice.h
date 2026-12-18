@@ -60,6 +60,22 @@ struct PinyinLatticeCell {
   bool isAmbiguous() const { return candidates.size() >= 2; }
 };
 
+/// 单个未锁定撞码词元的紧凑参考项（供整句慢流联合消歧使用）。
+struct AmbiguousTokenGloss {
+  QString originalToken;
+  bool hasEnglishExact = false;
+  std::vector<QString> chineseCandidates;
+};
+
+/// 整句慢流的完整结构化输入：干净草稿 + 紧凑行式歧义词参考。
+struct SlowPathPromptInput {
+  QString draftText;
+  std::vector<AmbiguousTokenGloss> glosses;
+
+  /// 序列化为发往慢流的最终输入文本；无歧义词元时直接返回 `draftText`。
+  QString formatForSlowPath() const;
+};
+
 /// 统一候选格序列（data-model.md §5）：一次 `submitKeystrokes()` 调用对应的完整格位序列。
 struct PinyinLattice {
   std::vector<PinyinLatticeCell> cells;             ///< 按原始输入 token 顺序排列
@@ -72,6 +88,9 @@ struct PinyinLattice {
 
   /// 向慢流 AI 传递的干净纯文本：与 `toDisplayText()` 一致执行策略 A，不输出 `⟦...⟧` 标注。
   QString toAnnotatedPromptText() const;
+
+  /// 构建「干净草稿 + 自适应紧凑歧义参考表」供整句慢流消歧使用。
+  SlowPathPromptInput toSlowPathPromptInput() const;
 };
 
 }  // namespace babel::fastpath

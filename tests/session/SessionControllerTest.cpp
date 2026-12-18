@@ -95,11 +95,11 @@ TEST(SessionControllerTest, OpenCloseSettingsToggleVisibilityWithoutSideEffects)
   EXPECT_FALSE(controller.settingsVisible());
 }
 
-TEST(SessionControllerTest, RecommendedProfilesExposesFixedThreeTiers) {
+TEST(SessionControllerTest, RecommendedProfilesExposesFixedTwoTiers) {
   ensureCoreApplication();
   SessionController controller;
   const auto profiles = controller.recommendedProfiles();
-  EXPECT_EQ(profiles.size(), 3);
+  EXPECT_EQ(profiles.size(), 2);
 }
 
 TEST(SessionControllerTest, SwitchModelToValidModelUpdatesStateAndEmitsCompletion) {
@@ -1516,9 +1516,8 @@ TEST(SessionControllerTest, TeachingTipStateMachineCachingCancellationAndLowTier
 
   controller.setReadyPreviewForTest(QStringLiteral("an system method"), QStringLiteral("A system method."),
                                    QStringLiteral("一个系统方法。"),
-                                   QStringLiteral("qwen2.5-3b-instruct-q4_k_m.gguf"));
+                                   QStringLiteral("qwen2.5-7b-instruct-q4_k_m.gguf"));
   EXPECT_TRUE(controller.canShowTeachingTip());
-  EXPECT_TRUE(controller.isLowTierTeachingModel());
   EXPECT_FALSE(controller.teachingTipVisible());
 
   controller.toggleTeachingTip();
@@ -1540,8 +1539,7 @@ TEST(SessionControllerTest, TeachingTipStateMachineCachingCancellationAndLowTier
   // 4) 新会话触发教学提示生成途中继续键入新内容 -> 立即置位 cancelFlag 并丢弃过期输出
   controller.setReadyPreviewForTest(QStringLiteral("he go school"), QStringLiteral("He goes to school."),
                                    QStringLiteral("他去上学。"),
-                                   QStringLiteral("qwen2.5-7b-instruct-q4_k_m.gguf"));
-  EXPECT_FALSE(controller.isLowTierTeachingModel());
+                                   QStringLiteral("qwen2.5-14b-instruct-q4_k_m.gguf"));
   controller.toggleTeachingTip();
   EXPECT_TRUE(controller.teachingTipVisible());
   EXPECT_EQ(controller.teachingTipState(), QStringLiteral("Generating"));
@@ -1758,4 +1756,102 @@ TEST(SessionControllerTest, SentenceModePreservedOnNoneActionResponses) {
   EXPECT_EQ(typed.action, "UPDATE_PREEDIT");
   EXPECT_EQ(typed.inputMode, "Sentence");
   EXPECT_EQ(typed.previewText, "t");
+}
+
+namespace {
+
+class RecordingSlowPathBackend final : public babel::slowpath::SlowPathBackend {
+ public:
+  bool isAvailable() const noexcept override { return true; }
+  QString generate(const QString &promptInput, bool /*includeLearningTip*/,
+                   const std::atomic<bool> * /*cancelFlag*/) const override {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_capturedPrompts.push_back(promptInput);
+    return QStringLiteral("I use a computer.<<<ZH_GLOSS>>>我用电脑。");
+  }
+  QString generateTeachingTip(const QString & /*rawDraft*/, const QString & /*englishOutput*/,
+                              const QString & /*chineseGloss*/,
+                              const std::atomic<bool> * /*cancelFlag*/) const override {
+    return QStringLiteral("1. 示例提示");
+  }
+
+  std::vector<QString> capturedPrompts() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_capturedPrompts;
+  }
+
+ private:
+  mutable std::mutex m_mutex;
+  mutable std::vector<QString> m_capturedPrompts;
+};
+
+}  // namespace
+
+TEST(SessionControllerTest, RemoteSlowPathConfigPersistsAndReceivesCompactGlossInput) {
+  ensureCoreApplication();
+  const auto tempDir = std::filesystem::temp_directory_path() / "babel_remote_slowpath_test";
+  std::filesystem::remove_all(tempDir);
+  std::filesystem::create_directories(tempDir);
+  const QString iniPath = QString::fromStdString((tempDir / "settings.ini").string());
+
+  {
+    SessionController controller;
+    controller.setSchemeSettingsFilePath(iniPath);
+    EXPECT_EQ(controller.slowPathProvider(), QStringLiteral("Local"));
+    EXPECT_FALSE(controller.modelAvailable());
+
+    // 切换为远端 OpenAI 兼容模式，无需本地 .gguf 即标记慢流可用
+    controller.setSlowPathProvider(QStringLiteral("Remote"));
+    controller.applyRemoteSlowPathConfig(QStringLiteral("http://127.0.0.1:11434/v1"),
+                                         QStringLiteral("qwen3:30b-a3b"), QStringLiteral("secret-key"), 280, true);
+    EXPECT_EQ(controller.slowPathProvider(), QStringLiteral("Remote"));
+    EXPECT_TRUE(controller.modelAvailable());
+    EXPECT_EQ(controller.currentModelName(), QStringLiteral("qwen3:30b-a3b"));
+    EXPECT_EQ(controller.remoteDebounceMs(), 280);
+    EXPECT_TRUE(controller.remoteDisableThinking());
+  }
+
+  // 新建 SessionController 重新加载同一 INI，验证远端配置持久化恢复
+  {
+    SessionController reloaded;
+    reloaded.setSchemeSettingsFilePath(iniPath);
+    EXPECT_EQ(reloaded.slowPathProvider(), QStringLiteral("Remote"));
+    EXPECT_TRUE(reloaded.modelAvailable());
+    EXPECT_EQ(reloaded.remoteBaseUrl(), QStringLiteral("http://127.0.0.1:11434/v1"));
+    EXPECT_EQ(reloaded.remoteModelName(), QStringLiteral("qwen3:30b-a3b"));
+    EXPECT_EQ(reloaded.remoteApiKey(), QStringLiteral("secret-key"));
+    EXPECT_EQ(reloaded.remoteDebounceMs(), 280);
+
+    auto dict = babel::fastpath::builtinSeedDictionary();
+    dict.push_back({0, "我", "wo", "w", 200.0});
+    reloaded.setFastCorrector(std::make_unique<babel::fastpath::FastCorrector>(
+        std::move(dict), babel::fastpath::EnglishWordList::fromWords({"computer"})));
+    auto fakeBackend = std::make_shared<RecordingSlowPathBackend>();
+    reloaded.setSlowPathBackend(fakeBackend);
+    reloaded.enableSlowPathTriggering(0);
+    reloaded.setWorkbenchInputMode(QStringLiteral("Sentence"));
+
+    reloaded.submitKeystrokes(QStringLiteral("wo computer"), 11);
+    reloaded.pollSlowPath();
+    ASSERT_TRUE(pumpEventsUntil([&reloaded]() {
+      return reloaded.outputPreviewState() == QStringLiteral("Ready");
+    }));
+
+    // UI 草稿槽保持干净原文，而慢流后端实际收到紧凑歧义参考表，调试预览属性单独暴露歧义词参考区块
+    EXPECT_EQ(reloaded.rawInputSlotText(), QStringLiteral("wo computer"));
+    EXPECT_FALSE(reloaded.rawInputSlotText().contains(QStringLiteral("歧义词参考：")));
+    EXPECT_TRUE(reloaded.slowPathGlossPreviewText().contains(QStringLiteral("歧义词参考：\nwo=")));
+    EXPECT_FALSE(reloaded.slowPathGlossPreviewText().contains(QStringLiteral("computer=")));
+    EXPECT_EQ(reloaded.outputPreviewText(), QStringLiteral("I use a computer."));
+    const auto prompts = fakeBackend->capturedPrompts();
+    ASSERT_FALSE(prompts.empty());
+    EXPECT_TRUE(prompts.back().contains(QStringLiteral("wo computer\n歧义词参考：\nwo=")));
+    EXPECT_FALSE(prompts.back().contains(QStringLiteral("computer=")));
+
+    // 切回字词模式或重置会话后，slowPathGlossPreviewText 清空
+    reloaded.setWorkbenchInputMode(QStringLiteral("Word"));
+    EXPECT_TRUE(reloaded.slowPathGlossPreviewText().isEmpty());
+  }
+
+  std::filesystem::remove_all(tempDir);
 }

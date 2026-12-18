@@ -11,7 +11,7 @@ namespace babel::slowpath {
 /// 本地模型目录条目（data-model.md §6），`ModelCatalog::scan()` 产出的列表元素，
 /// 供设置页面展示（FR-011）。
 struct ModelDescriptor {
-  enum class TierHint { Low, Medium, High, Unknown };
+  enum class TierHint { Low, High, Unknown };
   /// GGUF 文件头魔数校验结果；`KnownUnloadable` 仍可被选中以触发自动回退链路。
   enum class Availability { Unverified, Verified, KnownUnloadable };
 
@@ -22,9 +22,9 @@ struct ModelDescriptor {
   Availability availability = Availability::Unverified;
 };
 
-/// 固定三档推荐模型说明性数据，非扫描结果、不持久化。
+/// 固定两档推荐模型说明性数据，非扫描结果、不持久化。
 struct RecommendedModelProfile {
-  enum class Tier { Low, Medium, High };
+  enum class Tier { Low, High };
 
   Tier tier = Tier::Low;
   QString modelName;
@@ -48,10 +48,10 @@ class ModelCatalog {
   static std::vector<ModelDescriptor> scan();
   static std::vector<RecommendedModelProfile> recommendedProfiles();
 
-  /// 档位标签启发式分类："3b"/"3-b" -> Low，"7b"/"7-b" -> Medium，"14b"/"32b" -> High，其余 -> Unknown。
+  /// 档位标签启发式分类："7b"/"7-b" -> Low，"14b"/"32b" -> High，其余 -> Unknown。
   static ModelDescriptor::TierHint classifyTierByFileName(const QString &fileName);
 
-  /// 模型档位 -> 防抖窗口时长查表：Low/Unknown -> 200ms，Medium -> 500ms，High -> 800ms。
+  /// 模型档位 -> 防抖窗口时长查表：Low/Unknown -> 500ms，High -> 800ms。
   static std::chrono::milliseconds tierDebounceWindow(ModelDescriptor::TierHint tier);
 };
 

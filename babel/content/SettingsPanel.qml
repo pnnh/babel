@@ -81,6 +81,259 @@ Rectangle {
             font.pixelSize: 13
         }
 
+        // 027-compact-gloss-and-openai-slowpath：慢流推理提供方切换与 OpenAI 兼容远端配置
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: "#3d3d3d"
+        }
+
+        Text {
+            width: parent.width
+            text: "慢流推理后端"
+            color: "#aaaaaa"
+            font.pixelSize: 13
+        }
+
+        Row {
+            spacing: 8
+            Rectangle {
+                width: 144
+                height: 28
+                radius: 4
+                color: SessionController.slowPathProvider === "Local" ? "#2d6cdf" : "#3a3a3a"
+                Text {
+                    anchors.centerIn: parent
+                    text: "本地离线 (llama.cpp)"
+                    color: "white"
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: SessionController.slowPathProvider = "Local"
+                }
+            }
+            Rectangle {
+                width: 170
+                height: 28
+                radius: 4
+                color: SessionController.slowPathProvider === "Remote" ? "#2d6cdf" : "#3a3a3a"
+                Text {
+                    anchors.centerIn: parent
+                    text: "远端服务 (OpenAI 兼容)"
+                    color: "white"
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: SessionController.slowPathProvider = "Remote"
+                }
+            }
+        }
+
+        Column {
+            id: remoteConfigBox
+            visible: SessionController.slowPathProvider === "Remote"
+            width: parent.width
+            spacing: 6
+
+            property bool disableThinkingDraft: SessionController.remoteDisableThinking
+
+            Connections {
+                target: SessionController
+                function onRemoteSlowPathConfigChanged() {
+                    remoteBaseUrlInput.text = SessionController.remoteBaseUrl
+                    remoteModelInput.text = SessionController.remoteModelName
+                    remoteApiKeyInput.text = SessionController.remoteApiKey
+                    remoteDebounceInput.text = String(SessionController.remoteDebounceMs)
+                    remoteConfigBox.disableThinkingDraft = SessionController.remoteDisableThinking
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 6
+                Text {
+                    width: 82
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Base URL:"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+                Rectangle {
+                    width: parent.width - 88
+                    height: 26
+                    radius: 4
+                    color: "#1e1e1e"
+                    border.color: "#444444"
+                    border.width: 1
+                    TextInput {
+                        id: remoteBaseUrlInput
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        color: "white"
+                        font.pixelSize: 12
+                        clip: true
+                        selectByMouse: true
+                        text: SessionController.remoteBaseUrl
+                    }
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 6
+                Text {
+                    width: 82
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Model Name:"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+                Rectangle {
+                    width: parent.width - 88
+                    height: 26
+                    radius: 4
+                    color: "#1e1e1e"
+                    border.color: "#444444"
+                    border.width: 1
+                    TextInput {
+                        id: remoteModelInput
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        color: "white"
+                        font.pixelSize: 12
+                        clip: true
+                        selectByMouse: true
+                        text: SessionController.remoteModelName
+                    }
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 6
+                Text {
+                    width: 82
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "API Key:"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+                Rectangle {
+                    width: parent.width - 88
+                    height: 26
+                    radius: 4
+                    color: "#1e1e1e"
+                    border.color: "#444444"
+                    border.width: 1
+                    TextInput {
+                        id: remoteApiKeyInput
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        color: "white"
+                        font.pixelSize: 12
+                        echoMode: TextInput.Password
+                        clip: true
+                        selectByMouse: true
+                        text: SessionController.remoteApiKey
+                    }
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 8
+                Text {
+                    width: 82
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "防抖 (ms):"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+                Rectangle {
+                    width: 72
+                    height: 26
+                    radius: 4
+                    color: "#1e1e1e"
+                    border.color: "#444444"
+                    border.width: 1
+                    TextInput {
+                        id: remoteDebounceInput
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        color: "white"
+                        font.pixelSize: 12
+                        clip: true
+                        text: String(SessionController.remoteDebounceMs)
+                    }
+                }
+                Rectangle {
+                    width: 36
+                    height: 20
+                    radius: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: remoteConfigBox.disableThinkingDraft ? "#4caf50" : "#555555"
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 8
+                        color: "#ffffff"
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: remoteConfigBox.disableThinkingDraft ? parent.width - width - 2 : 2
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: remoteConfigBox.disableThinkingDraft = !remoteConfigBox.disableThinkingDraft
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "关闭思考"
+                    color: "#cccccc"
+                    font.pixelSize: 12
+                }
+                Rectangle {
+                    width: 84
+                    height: 26
+                    radius: 4
+                    color: "#2d6cdf"
+                    anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "应用并保存"
+                        color: "white"
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            var parsedMs = parseInt(remoteDebounceInput.text)
+                            if (isNaN(parsedMs)) {
+                                parsedMs = 600
+                            }
+                            SessionController.applyRemoteSlowPathConfig(
+                                remoteBaseUrlInput.text,
+                                remoteModelInput.text,
+                                remoteApiKeyInput.text,
+                                parsedMs,
+                                remoteConfigBox.disableThinkingDraft
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                visible: SessionController.remoteLastError.length > 0
+                text: "远端状态异常：" + SessionController.remoteLastError
+                color: "#ff8866"
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+        }
+
         Text {
             text: "推荐档位（供参考，不限制实际可选范围）"
             color: "#aaaaaa"
