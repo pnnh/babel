@@ -1,0 +1,68 @@
+.specify/feature.json
+  h_6465a203f88bd5 2
+babel/content/Main.qml
+  h_6465a203f88bd5 495,498-502,504-541
+babel/content/SettingsPanel.qml
+  h_6465a203f88bd5 84-336
+babel/src/fastpath/PinyinLattice.cpp
+  h_6465a203f88bd5 3-6,23-40,43-63,89-160
+babel/src/fastpath/PinyinLattice.h
+  h_6465a203f88bd5 63-78,91-93
+babel/src/session/SessionController.cpp
+  h_6465a203f88bd5 15,242,270,272,277-278,362,365,367-461,638,640-646,696-746,754-756,919-921,934,984,994,1068-1071,1088-1102,1136-1137,1147,1157,1496-1497,1517,1521-1522,1528,1532-1535,1615-1616,1626-1628,1634-1636,1643-1653,1657,1661-1664,1808,1817,1875
+babel/src/session/SessionController.h
+  h_6465a203f88bd5 29-30,76,106-114,184-185,199-208,226,289-291,326-327,348-350,375-378,425-429,449
+babel/src/slowpath/LlmEngine.cpp
+  h_6465a203f88bd5 170,209-210,217
+babel/src/slowpath/LlmEngine.h
+  h_6465a203f88bd5 8-9,17,20,26,29,34,39
+babel/src/slowpath/ModelCatalog.cpp
+  h_6465a203f88bd5 79,95
+babel/src/slowpath/ModelCatalog.h
+  h_6465a203f88bd5 14,25,27,51,54
+babel/src/slowpath/ModelPaths.cpp
+  h_6465a203f88bd5 60
+babel/src/slowpath/ModelPaths.h
+  h_6465a203f88bd5 14,19,29-31
+babel/src/slowpath/OpenAiCompatibleBackend.cpp
+  h_6465a203f88bd5 1-401
+babel/src/slowpath/OpenAiCompatibleBackend.h
+  h_6465a203f88bd5 1-57
+babel/src/slowpath/SlowPathBackend.h
+  h_6465a203f88bd5 1-390
+specs/027-compact-gloss-and-openai-slowpath/checklists/requirements.md
+  h_6465a203f88bd5 1-34
+specs/027-compact-gloss-and-openai-slowpath/contracts/slowpath-backend-and-prompt-contract.md
+  h_6465a203f88bd5 1-87
+specs/027-compact-gloss-and-openai-slowpath/data-model.md
+  h_6465a203f88bd5 1-74
+specs/027-compact-gloss-and-openai-slowpath/plan.md
+  h_6465a203f88bd5 1-83
+specs/027-compact-gloss-and-openai-slowpath/quickstart.md
+  h_6465a203f88bd5 1-36
+specs/027-compact-gloss-and-openai-slowpath/research.md
+  h_6465a203f88bd5 1-64
+specs/027-compact-gloss-and-openai-slowpath/spec.md
+  h_6465a203f88bd5 1-119
+specs/027-compact-gloss-and-openai-slowpath/tasks.md
+  h_6465a203f88bd5 1-110
+tests/fastpath/PinyinLatticeTest.cpp
+  h_6465a203f88bd5 129-230
+tests/session/SessionControllerTest.cpp
+  h_6465a203f88bd5 98,102,1519,1542,1760-1857
+tests/slowpath/ModelCatalogTest.cpp
+  h_6465a203f88bd5 44,52-53,55-56,67,76-77,86,91,100,115,117,119,141,143,152,154,156
+tests/slowpath/OpenAiCompatibleBackendTest.cpp
+  h_6465a203f88bd5 1-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3b2bd026f5f68338c3a1cec4a3604f763007cf5a",
+  "prompts": {},
+  "humans": {
+    "h_6465a203f88bd5": {
+      "author": "larry <xspanni@gmail.com>"
+    }
+  }
+}
